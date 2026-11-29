@@ -1217,7 +1217,7 @@
       renderDeliver();
       const client = role() === 'client';
       const s = clientState();
-      $('[data-foot-client]').hidden = !client || !!S.approved || s === 'old' || s === 'none';
+      $('[data-foot-client]').hidden = !client;
       $('[data-foot-team]').hidden = client;
       $('[data-me]').textContent = `Compte : ${api.me.name} · ${api.me.email}`;
       $('[data-new-version]').textContent = latest() ? 'Mettre en ligne une nouvelle version' : 'Mettre en ligne le premier montage';
@@ -1236,6 +1236,11 @@
         ? 'Vos commentaires restent en brouillon, modifiables, tant que vous ne les envoyez pas. Un tour = un envoi.'
         : 'Mettez la vidéo en pause là où vous voulez un changement et écrivez-le. Rien ne part avant que vous cliquiez sur « Envoyer ».';
       else if (s === 'waiting') note.textContent = 'Vos retours sont partis : la nouvelle version apparaîtra ici.';
+      else if (s === 'approved') note.textContent = S.delivery
+        ? 'Vos fichiers finaux sont prêts : le bouton de téléchargement est sous la vidéo.'
+        : 'Version validée, merci ! L\'équipe prépare vos fichiers finaux.';
+      else if (s === 'old') note.textContent = `Vous regardez une ancienne version : la version en cours est la V${latestN()}.`;
+      else if (s === 'none') note.textContent = 'Le premier montage arrive bientôt : vous serez prévenu par mail.';
       else note.textContent = '';
     }
 
