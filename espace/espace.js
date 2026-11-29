@@ -23,6 +23,7 @@
   const MAIL = C.email || 'bordzz.asso@gmail.com';
   const SUPABASE_JS = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.2/dist/umd/supabase.js';
   const HLS_JS = 'https://cdn.jsdelivr.net/npm/hls.js@1.7.4/dist/hls.min.js';
+  const TUS_JS = 'https://cdn.jsdelivr.net/npm/tus-js-client@4.3.1/dist/tus.min.js';
 
   const $ = (s, c = document) => c.querySelector(s);
   const $$ = (s, c = document) => Array.from(c.querySelectorAll(s));
@@ -318,6 +319,9 @@
       async mailLog() { return must(await sb.rpc('mail_log_recent', { p: pid })) || []; },
       async resendMail(id) { return must(await sb.rpc('resend_mail', { p_id: id })); },
       async setDelivery(url) { must(await sb.rpc('set_delivery', { p: pid, p_url: url })); },
+      async bunnyStart(title) { return must(await sb.rpc('bunny_upload_start', { p: pid, p_title: title })); },
+      async bunnyStatus(guid) { return must(await sb.rpc('bunny_video_status', { p_guid: guid })); },
+      async bunnyCancel(guid) { must(await sb.rpc('bunny_upload_cancel', { p_guid: guid })); },
       subscribe(onChange) {
         const ch = sb.channel(`projet-${pid}`);
         ['comments', 'replies', 'rounds', 'versions'].forEach((table) => {
@@ -899,32 +903,170 @@
       if (done) { toast('Version validée. Merci !', true); refresh(); }
     });
 
-    /* Équipe : nouvelle version */
+    /* Équipe : nouvelle version — le fichier part directement chez Bunny, ou on colle un identifiant */
     const vDlg = $('[data-version-dlg]');
     const vVideo = $('[data-version-video]');
     const vNote = $('[data-version-note]');
     const vErr = $('[data-version-err]');
+    const vFile = $('[data-version-file]');
+    const vOk = $('[data-version-ok]');
+    const drop = $('[data-drop]');
+    const upBox = $('[data-up]');
+    const upFill = $('[data-up-fill]');
+    const upState = $('[data-up-state]');
+    const upGuid = $('[data-up-guid]');
+    const manual = $('[data-version-manual]');
+    let picked = null;
+    let upJob = null;
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    const size = (b) => (b >= 1e9 ? `${(b / 1073741824).toFixed(1)} Go` : `${(b / 1048576).toFixed(b >= 1e8 ? 0 : 1)} Mo`).replace('.', ',');
+    function pick(file) {
+      picked = file || null;
+      vErr.textContent = '';
+      drop.classList.toggle('has-file', !!picked);
+      $('[data-drop-label]').textContent = picked ? picked.name : 'Glissez la vidéo ici, ou cliquez pour la choisir';
+      $('[data-drop-sub]').textContent = picked ? `${size(picked.size)} · cliquez pour changer de fichier` : 'MP4, MOV… sans la compresser : Bunny s\'en charge.';
+      if (picked && picked.type && !picked.type.startsWith('video/')) { vErr.textContent = 'Ce fichier n\'est pas une vidéo.'; picked = null; drop.classList.remove('has-file'); }
+    }
+    function showUp(frac, text) {
+      upBox.hidden = false;
+      upFill.style.width = `${Math.round(Math.max(0, Math.min(1, frac)) * 100)}%`;
+      upState.textContent = text;
+    }
+    function setBusy(on) {
+      vOk.disabled = on;
+      vOk.textContent = on ? 'Envoi en cours…' : 'Mettre en ligne';
+      vFile.disabled = on;
+      vNote.disabled = on;
+      manual.hidden = on;
+      drop.classList.toggle('is-busy', on);
+    }
+    function resetDialog() {
+      vFile.value = '';
+      pick(null);
+      upBox.hidden = true;
+      upGuid.hidden = true;
+      upFill.style.width = '0';
+      manual.open = false;
+      vVideo.value = '';
+      setBusy(false);
+    }
+    vFile.addEventListener('change', () => pick(vFile.files && vFile.files[0]));
+    ['dragenter', 'dragover'].forEach((ev) => drop.addEventListener(ev, () => drop.classList.add('is-over')));
+    ['dragleave', 'drop'].forEach((ev) => drop.addEventListener(ev, () => drop.classList.remove('is-over')));
+
+    async function abortJob(job) {
+      job.aborted = true;
+      if (job.upload) { try { await job.upload.abort(true); } catch (e) { /* rien */ } }
+      if (job.guid && !api.demo) { try { await api.bunnyCancel(job.guid); } catch (e) { /* rien */ } }
+    }
+    async function uploadVersion(file, note) {
+      const n = latestN() + 1;
+      const job = { aborted: false, guid: null, upload: null };
+      upJob = job;
+      setBusy(true);
+      try {
+        if (api.demo) {
+          // Démo : on simule l'envoi et la préparation (rien ne part)
+          for (let i = 0; i <= 20 && !job.aborted; i += 1) { showUp(i / 20, `Envoi vers Bunny… ${i * 5} % (démo : rien ne part)`); await wait(70); }
+          for (let i = 0; i <= 10 && !job.aborted; i += 1) { showUp(i / 10, `Bunny prépare la vidéo… ${i * 10} %`); await wait(90); }
+          if (job.aborted) return;
+          await api.newVersion('', note);
+        } else {
+          showUp(0, 'Préparation de l\'envoi…');
+          const t = await api.bunnyStart(`${S.client} · ${S.title} · V${n}`);
+          job.guid = t.guid;
+          if (job.aborted) { await abortJob(job); return; }
+          await loadScript(TUS_JS);
+          await new Promise((resolve, reject) => {
+            const up = new window.tus.Upload(file, {
+              endpoint: 'https://video.bunnycdn.com/tusupload',
+              retryDelays: [0, 3000, 5000, 10000, 20000, 60000, 60000],
+              storeFingerprintForResuming: false,
+              headers: {
+                AuthorizationSignature: t.signature,
+                AuthorizationExpire: String(t.expire),
+                VideoId: t.guid,
+                LibraryId: String(t.library),
+              },
+              metadata: { filetype: file.type || 'video/mp4', title: `${S.title} · V${n}` },
+              onProgress: (sent, total) => showUp(sent / total, `Envoi vers Bunny… ${Math.floor((sent / total) * 100)} % · ${size(sent)} sur ${size(total)}`),
+              onSuccess: resolve,
+              onError: reject,
+            });
+            job.upload = up;
+            up.start();
+          });
+          if (job.aborted) return;
+          upGuid.hidden = false;
+          upGuid.textContent = `Identifiant Bunny : ${t.guid}. Si vous fermez cette fenêtre maintenant, la vidéo reste chez Bunny : il suffira de recoller cet identifiant.`;
+          showUp(0, 'Bunny a reçu la vidéo et la prépare…');
+          let fails = 0;
+          for (;;) {
+            await wait(4000);
+            if (job.aborted) return;
+            let st;
+            try { st = await api.bunnyStatus(t.guid); fails = 0; } catch (e) {
+              fails += 1;
+              if (fails >= 5) throw e;
+              continue;
+            }
+            if (st.status === 4) break;
+            if (st.status === 5 || st.status === 6) throw new Error('Bunny n\'a pas pu lire ce fichier. Vérifiez l\'export (MP4 ou MOV), puis réessayez.');
+            showUp(st.progress / 100, st.status <= 1 ? 'Bunny a reçu la vidéo et va la préparer…' : `Bunny prépare la vidéo… ${st.progress} %`);
+          }
+          showUp(1, 'Vidéo prête : mise en ligne…');
+          await api.newVersion(t.guid, note);
+        }
+        vDlg.close('ok');
+        toast(api.demo ? `V${n} en ligne (démo).` : `V${n} en ligne : le client est prévenu par mail.`, true);
+        await refresh(false);
+      } catch (e) {
+        if (!job.aborted) {
+          vErr.textContent = fr(e);
+          upState.textContent = 'Envoi interrompu.';
+        }
+      } finally {
+        if (upJob === job) upJob = null;
+        setBusy(false);
+      }
+    }
+
     $('[data-new-version]').addEventListener('click', () => {
-      vVideo.value = api.demo ? '../assets/video/projects/pagaille.mp4' : '';
+      resetDialog();
       vNote.value = roundsUsed() ? `Corrections du ${nth(roundsUsed())} tour` : 'Premier montage';
       vErr.textContent = '';
       vDlg.showModal();
-      vVideo.focus();
     });
-    $('[data-version-ok]').addEventListener('click', async (e) => {
+    vOk.addEventListener('click', async (e) => {
       e.preventDefault();
+      if (upJob) return;
+      const note = vNote.value.trim();
+      if (picked) { uploadVersion(picked, note); return; }
       const v = bunnyId(vVideo.value);
-      if (!v) { vErr.textContent = 'Collez l\'identifiant Bunny (Video ID) ou l\'adresse de la vidéo.'; return; }
+      if (!v) { vErr.textContent = 'Choisissez la vidéo (ou collez un identifiant Bunny).'; return; }
       if (resolveVideo(v).missing && !/^[0-9a-f-]{30,40}$/i.test(v)) { vErr.textContent = 'Ce n\'est ni un identifiant Bunny, ni une adresse de vidéo.'; return; }
-      const ok = await act(() => api.newVersion(v, vNote.value.trim()), 'Nouvelle version en ligne.');
+      const ok = await act(() => api.newVersion(v, note), 'Nouvelle version en ligne.');
       if (ok) { vDlg.close('ok'); await refresh(false); }
     });
+    // Annuler (ou Échap) pendant un envoi : on demande avant de tout arrêter
+    const confirmAbort = () => window.confirm('Interrompre l\'envoi ? La vidéo commencée sera supprimée de Bunny.');
+    $('[data-version-cancel]').addEventListener('click', async (e) => {
+      if (!upJob) return;
+      e.preventDefault();
+      if (!confirmAbort()) return;
+      const job = upJob;
+      await abortJob(job);
+      vDlg.close('cancel');
+    });
+    vDlg.addEventListener('cancel', (e) => { if (upJob) e.preventDefault(); });
+    window.addEventListener('beforeunload', (e) => { if (upJob) { e.preventDefault(); e.returnValue = ''; } });
     // Entrée dans un champ d'une fenêtre : déclenche son action (sinon le navigateur
     // prend le premier bouton du formulaire, « Annuler » ou « Fermer »)
     const enterTo = (inputs, btn) => inputs.forEach((i) => i.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); btn.click(); }
     }));
-    enterTo([vVideo, vNote], $('[data-version-ok]'));
+    enterTo([vVideo, vNote], vOk);
     enterTo([$('[data-member-email]'), $('[data-member-name]')], $('[data-member-add]'));
     enterTo([$('[data-code-new]')], $('[data-code-set]'));
     $$('[data-contract]').forEach((b) => b.addEventListener('click', () => {

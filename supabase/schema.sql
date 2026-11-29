@@ -880,6 +880,106 @@ grant execute on function public.hook_before_user_created(jsonb) to supabase_aut
 revoke execute on function public.hook_before_user_created(jsonb) from public, anon, authenticated;
 
 -- --------------------------------------------------------------------------
+-- Bunny : envoyer un montage depuis l'espace (glisser le fichier, sans copier
+-- d'identifiant). La base crée la vidéo chez Bunny et signe l'envoi ; le
+-- fichier part ensuite directement du navigateur vers Bunny.
+-- La clé API de la bibliothèque est rangée dans le coffre (Vault) sous le nom
+-- bunny_api_key (Bunny → Stream → la bibliothèque → API → API Key).
+-- --------------------------------------------------------------------------
+do $$
+begin
+  create extension if not exists http with schema extensions;
+exception when others then
+  raise notice 'Extension http indisponible (%) : l''envoi direct vers Bunny ne marchera pas, le collage d''identifiant si.', sqlerrm;
+end $$;
+
+-- Réglages Bunny (à modifier ici si la bibliothèque change)
+create or replace function public._bunny_conf() returns jsonb
+language sql immutable as $$
+  select jsonb_build_object('library', '824782')
+$$;
+
+-- Appelle l'API Bunny avec la clé du coffre ; renvoie la réponse (JSON)
+create or replace function public._bunny_call(p_method text, p_path text, p_body text default null) returns jsonb
+language plpgsql security definer set search_path = public, extensions as $$
+declare
+  k text;
+  r record;
+begin
+  select decrypted_secret into k from vault.decrypted_secrets where name = 'bunny_api_key' limit 1;
+  if k is null then raise exception 'La clé API Bunny n''est pas dans le coffre (bunny_api_key).'; end if;
+  perform extensions.http_set_curlopt('CURLOPT_TIMEOUT', '20');
+  select * into r from extensions.http((
+    p_method,
+    'https://video.bunnycdn.com/library/' || (public._bunny_conf() ->> 'library') || p_path,
+    array[extensions.http_header('AccessKey', k), extensions.http_header('Accept', 'application/json')],
+    case when p_body is null then null else 'application/json' end,
+    p_body
+  )::extensions.http_request);
+  if r.status is null or r.status not between 200 and 299 then
+    raise exception 'Bunny a refusé la demande (%) : %', r.status, left(coalesce(r.content, ''), 200);
+  end if;
+  if coalesce(trim(r.content), '') = '' then return '{}'::jsonb; end if;
+  return r.content::jsonb;
+end $$;
+
+-- L'équipe prépare l'envoi d'un montage : la vidéo est créée chez Bunny, et l'envoi signé (valable 12 h)
+create or replace function public.bunny_upload_start(p uuid, p_title text) returns jsonb
+language plpgsql security definer set search_path = public, extensions as $$
+declare
+  lib text := public._bunny_conf() ->> 'library';
+  v jsonb;
+  g text;
+  k text;
+  ex bigint;
+begin
+  if not public.is_team() then raise exception 'Réservé à l''équipe BORDZZ.'; end if;
+  if not exists (select 1 from public.projects where id = p) then raise exception 'Projet introuvable.'; end if;
+  v := public._bunny_call('POST', '/videos', jsonb_build_object('title', left(coalesce(nullif(trim(p_title), ''), 'Montage'), 200))::text);
+  g := v ->> 'guid';
+  if g is null then raise exception 'Bunny n''a pas créé la vidéo.'; end if;
+  select decrypted_secret into k from vault.decrypted_secrets where name = 'bunny_api_key' limit 1;
+  ex := extract(epoch from now() + interval '12 hours')::bigint;
+  return jsonb_build_object(
+    'library', lib,
+    'guid', g,
+    'expire', ex,
+    'signature', encode(extensions.digest(lib || k || ex::text || g, 'sha256'), 'hex')
+  );
+end $$;
+
+-- Où en est Bunny avec cette vidéo ? (4 = prête ; 5 et 6 = échec)
+create or replace function public.bunny_video_status(p_guid text) returns jsonb
+language plpgsql security definer set search_path = public, extensions as $$
+declare
+  v jsonb;
+begin
+  if not public.is_team() then raise exception 'Réservé à l''équipe BORDZZ.'; end if;
+  if coalesce(p_guid, '') !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then raise exception 'Identifiant de vidéo invalide.'; end if;
+  v := public._bunny_call('GET', '/videos/' || lower(p_guid));
+  return jsonb_build_object(
+    'status', (v ->> 'status')::int,
+    'progress', coalesce((v ->> 'encodeProgress')::int, 0),
+    'length', coalesce((v ->> 'length')::int, 0),
+    'resolutions', coalesce(v ->> 'availableResolutions', '')
+  );
+end $$;
+
+-- L'équipe abandonne un envoi : la vidéo commencée est supprimée de Bunny (sauf si une version l'utilise)
+create or replace function public.bunny_upload_cancel(p_guid text) returns void
+language plpgsql security definer set search_path = public, extensions as $$
+begin
+  if not public.is_team() then raise exception 'Réservé à l''équipe BORDZZ.'; end if;
+  if coalesce(p_guid, '') !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then raise exception 'Identifiant de vidéo invalide.'; end if;
+  if exists (select 1 from public.versions where lower(video) = lower(p_guid)) then return; end if;
+  perform public._bunny_call('DELETE', '/videos/' || lower(p_guid));
+end $$;
+
+revoke execute on function public._bunny_conf(), public._bunny_call(text, text, text) from public, anon, authenticated;
+revoke execute on function public.bunny_upload_start(uuid, text), public.bunny_video_status(text), public.bunny_upload_cancel(text) from public, anon;
+grant execute on function public.bunny_upload_start(uuid, text), public.bunny_video_status(text), public.bunny_upload_cancel(text) to authenticated;
+
+-- --------------------------------------------------------------------------
 -- Rester éveillé : sur le plan gratuit, Supabase met en pause un projet sans
 -- activité pendant 7 jours. Une petite écriture par jour l'en empêche :
 --   - une tâche planifiée dans la base (pg_cron), chaque jour à 5h17 (UTC) ;

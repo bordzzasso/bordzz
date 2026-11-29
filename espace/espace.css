@@ -594,3 +594,22 @@ body:has(.gate:not([hidden])), body:has(.hub:not([hidden])) { height: auto; over
 .deliver__note { margin: 0; font-size: 11px; line-height: 1.5; opacity: 0.7; }
 .mlog__re { margin-left: 6px; font-size: 11px; font-weight: 400; color: #111111; }
 .mlog__st.is-bad .mlog__re { color: #111111; }
+
+/* Nouvelle version : déposer le fichier, suivre l'envoi */
+.drop { position: relative; display: grid; gap: 6px; place-items: center; margin: 0 0 16px; padding: 26px 18px; border: 1.5px dashed rgba(17, 17, 17, 0.45); text-align: center; cursor: pointer; transition: background-color 0.2s, border-color 0.2s; }
+.drop:hover, .drop.is-over { border-color: var(--ink); background: rgba(17, 17, 17, 0.06); }
+.drop.has-file { border-style: solid; border-color: var(--ink); }
+.drop.is-busy { opacity: 0.55; pointer-events: none; }
+.drop__input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.drop__input:focus-visible + .drop__main { outline: 2px solid var(--ink); outline-offset: 4px; }
+.drop__main { font-size: 13px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; overflow-wrap: anywhere; }
+.drop__sub { font-size: 11.5px; opacity: 0.7; }
+.up { margin: -4px 0 16px; }
+.up__bar { height: 6px; background: rgba(17, 17, 17, 0.15); }
+.up__bar i { display: block; height: 100%; width: 0; background: var(--rec); transition: width 0.3s; }
+.up__state { margin: 8px 0 0 !important; font-size: 12px !important; font-variant-numeric: tabular-nums; }
+.up__guid { margin: 6px 0 0 !important; font-size: 11px !important; opacity: 0.7; overflow-wrap: anywhere; }
+.manual { margin: 0 0 12px; font-size: 12px; }
+.manual summary { cursor: pointer; text-decoration: underline; text-underline-offset: 3px; opacity: 0.75; }
+.manual[open] summary { margin-bottom: 10px; }
+.manual[hidden] { display: none; }
