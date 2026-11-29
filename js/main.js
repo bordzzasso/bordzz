@@ -588,6 +588,8 @@
       v.playsInline = true;
       pScreen.appendChild(v);
       pVideo = v;
+      watchSent = new Set();
+      v.addEventListener('timeupdate', onWatch);
       const items = reelItems(a);
       if (items) {
         buildReel(items, v);
@@ -625,6 +627,31 @@
     } else if (k === 'm') v.muted = !v.muted;
     else return;
     e.preventDefault();
+  }
+
+  // Statistiques : part réellement regardée de chaque vidéo (25, 50, 75 %, jusqu'au bout).
+  // On additionne les passages vus (sauter en avant ne compte pas comme vu).
+  let watchSent = new Set();
+  const track = (detail) => window.dispatchEvent(new CustomEvent('bz:track', { detail }));
+  function watchLabel() {
+    const base = pLink ? $('.project__title', pLink).textContent.replace(/\s+/g, ' ').trim() : '';
+    return reel && reel.items[reel.i] ? `${base} · ${reel.items[reel.i].title}` : base;
+  }
+  function onWatch(e) {
+    const v = e.currentTarget;
+    const d = v.duration;
+    if (!Number.isFinite(d) || d <= 0) return;
+    let seen = 0;
+    for (let i = 0; i < v.played.length; i += 1) seen += v.played.end(i) - v.played.start(i);
+    const pct = (seen / d) * 100;
+    const label = watchLabel();
+    [[25, 25], [50, 50], [75, 75], ['fin', 95]].forEach(([step, min]) => {
+      const key = `${label}|${step}`;
+      if (pct >= min && !watchSent.has(key)) {
+        watchSent.add(key);
+        track({ name: 'watch', title: label, step });
+      }
+    });
   }
 
   // Lien vers le moment affiché : bordzz.fr/#p=004&v=2&t=83.5
@@ -677,6 +704,7 @@
       pShare.dataset.label = pShare.textContent;
       pShare.addEventListener('click', async () => {
         const url = momentUrl();
+        track({ name: 'share', title: watchLabel() });
         try {
           await navigator.clipboard.writeText(url);
           pShare.textContent = 'Lien copié ✓';
@@ -701,6 +729,14 @@
       });
     }
   }
+
+  /* Statistiques : les clics vers l'association (mail, adresse copiée, Instagram) */
+  document.addEventListener('click', (e) => {
+    const t = e.target.closest('a[href^="mailto:"], [data-copy], a[href*="instagram.com"]');
+    if (!t) return;
+    const what = t.matches('[data-copy]') ? 'copie' : t.matches('a[href^="mailto:"]') ? 'mail' : 'instagram';
+    window.dispatchEvent(new CustomEvent('bz:track', { detail: { name: 'contact', what } }));
+  });
 
   /* ------------------------------------------------------------------
      Copier l'adresse mail

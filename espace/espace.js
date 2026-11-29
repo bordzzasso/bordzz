@@ -1656,6 +1656,7 @@
     const form = $('[data-new-project]');
     form.hidden = !team;
     $('[data-pf-link]').hidden = !team;
+    $('[data-stats-link]').hidden = !team;
     if (!team) return;
     const codeInput = $('[data-new-code]');
     const newCode = () => {
@@ -2413,6 +2414,262 @@
   }
 
   /* ======================================================================
+     STATISTIQUES DU SITE (équipe) : les chiffres de GoatCounter, lus par la
+     base (fonction site_stats) avec la clé rangée dans le coffre
+     ====================================================================== */
+  function stLive(sb) {
+    return {
+      async load(days) {
+        const { data, error } = await sb.rpc('site_stats', { p_days: days });
+        if (error) throw new Error(fr(error));
+        return data;
+      },
+    };
+  }
+
+  // Essai sur l'ordinateur (127.0.0.1, ?stats&mock) : des chiffres inventés, au format de GoatCounter
+  function stMock() {
+    return {
+      async load(days) {
+        await pfWait(300);
+        const today = new Date();
+        const seq = Array.from({ length: days }, (_, i) => {
+          const d = new Date(today.getTime() - (days - 1 - i) * 86400000);
+          const base = 18 + Math.round(10 * Math.sin(i / 4)) + (d.getDay() % 6 === 0 ? 14 : 0);
+          return { day: d.toISOString().slice(0, 10), daily: Math.max(0, base + ((i * 7) % 9)) };
+        });
+        const total = seq.reduce((a, x) => a + x.daily, 0);
+        const ev = (path, title, count) => ({ path, title, event: true, count, stats: [] });
+        const k = days / 30;
+        return {
+          days,
+          hits: { more: false, hits: [
+            { path: '/', title: 'BORDZZ', event: false, count: total, stats: seq },
+            ev('video-les-ardentes-aftermovie', 'Vidéo ouverte : Les Ardentes // Aftermovie', Math.round(64 * k)),
+            ev('video-les-ardentes-aftermovie-vu-25', 'Vidéo vue à 25 % : Les Ardentes // Aftermovie', Math.round(51 * k)),
+            ev('video-les-ardentes-aftermovie-vu-50', 'Vidéo vue à 50 % : Les Ardentes // Aftermovie', Math.round(38 * k)),
+            ev('video-les-ardentes-aftermovie-vu-75', 'Vidéo vue à 75 % : Les Ardentes // Aftermovie', Math.round(27 * k)),
+            ev('video-les-ardentes-aftermovie-vu-fin', 'Vidéo vue jusqu\'au bout : Les Ardentes // Aftermovie', Math.round(19 * k)),
+            ev('video-pagaille-aftermovie', 'Vidéo ouverte : Pagaille // Aftermovie', Math.round(41 * k)),
+            ev('video-pagaille-aftermovie-vu-25', 'Vidéo vue à 25 % : Pagaille // Aftermovie', Math.round(22 * k)),
+            ev('video-pagaille-aftermovie-vu-50', 'Vidéo vue à 50 % : Pagaille // Aftermovie', Math.round(12 * k)),
+            ev('video-the-weeknd-concert', 'Vidéo ouverte : The Weeknd // Concert', Math.round(88 * k)),
+            ev('video-the-weeknd-concert-aftermovie-vu-25', 'Vidéo vue à 25 % : The Weeknd // Concert · Aftermovie', Math.round(70 * k)),
+            ev('video-the-weeknd-concert-aftermovie-vu-fin', 'Vidéo vue jusqu\'au bout : The Weeknd // Concert · Aftermovie', Math.round(31 * k)),
+            ev('video-the-weeknd-concert-plan-47-vu-25', 'Vidéo vue à 25 % : The Weeknd // Concert · Plan 47', Math.round(16 * k)),
+            ev('partage-les-ardentes-aftermovie', 'Lien à un moment copié : Les Ardentes // Aftermovie', Math.round(3 * k)),
+            ev('contact-mail', 'Contact : clic sur l\'adresse mail', Math.round(9 * k)),
+            ev('contact-copie', 'Contact : adresse mail copiée', Math.round(5 * k)),
+            ev('contact-instagram', 'Contact : clic vers Instagram', Math.round(14 * k)),
+            ev('brief-ouvert', 'Brief ouvert', 4),
+          ] },
+          refs: { more: false, stats: [
+            { name: '', count: Math.round(total * 0.42) }, { name: 'Instagram', count: Math.round(total * 0.31) },
+            { name: 'Google', count: Math.round(total * 0.17) }, { name: 'linktr.ee', count: Math.round(total * 0.06) }, { name: 'facebook.com', count: 4 },
+          ] },
+          sizes: { more: false, stats: [
+            { name: 'Phone', count: Math.round(total * 0.61) }, { name: 'Larger phone', count: Math.round(total * 0.09) },
+            { name: 'Desktop', count: Math.round(total * 0.18) }, { name: 'Desktop HD', count: Math.round(total * 0.08) }, { name: 'Tablet', count: Math.round(total * 0.04) },
+          ] },
+        };
+      },
+    };
+  }
+
+  const ST_SIZES = { phone: 'Téléphone', 'larger phone': 'Grand téléphone', tablet: 'Tablette', desktop: 'Ordinateur', 'desktop hd': 'Grand écran', unknown: 'Inconnu', '(unknown)': 'Inconnu' };
+  const stNum = (n) => Number(n || 0).toLocaleString('fr-FR');
+  const stPct = (a, b) => (b ? `${Math.round((a / b) * 100)} %` : '—');
+
+  async function startStats(api) {
+    show('stats');
+    document.title = 'Statistiques · BORDZZ';
+    const stateEl = $('[data-st-state]');
+    let days = [7, 30, 365].includes(Number(localStorage.getItem('bz-stats-days'))) ? Number(localStorage.getItem('bz-stats-days')) : 30;
+    let token = 0;
+    $$('[data-st-days]').forEach((b) => b.addEventListener('click', () => {
+      days = Number(b.dataset.stDays);
+      try { localStorage.setItem('bz-stats-days', String(days)); } catch (e) { /* rien */ }
+      load();
+    }));
+
+    async function load() {
+      const my = ++token;
+      $$('[data-st-days]').forEach((b) => b.setAttribute('aria-pressed', String(Number(b.dataset.stDays) === days)));
+      stateEl.textContent = 'Chargement des chiffres…';
+      try {
+        const d = await api.load(days);
+        if (my !== token) return;
+        render(d);
+        stateEl.textContent = `${days === 365 ? '12 derniers mois' : `${days} derniers jours`} · mis à jour à ${new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}`;
+      } catch (e) {
+        if (my !== token) return;
+        stateEl.textContent = fr(e);
+      }
+    }
+
+    function bars(target, rows, emptyText) {
+      const box = $(target);
+      const total = rows.reduce((a, r) => a + r.count, 0);
+      const max = Math.max(1, ...rows.map((r) => r.count));
+      if (!rows.length || !total) { box.replaceChildren(el('li', 'st__empty', emptyText)); return; }
+      box.replaceChildren(...rows.map((r) => {
+        const li = el('li', 'st__row');
+        const fill = el('span', 'st__fill');
+        fill.style.width = `${(r.count / max) * 100}%`;
+        li.append(el('span', 'st__name', r.name), el('span', 'st__track'), el('span', 'st__val', `${stNum(r.count)} · ${stPct(r.count, total)}`));
+        li.children[1].append(fill);
+        return li;
+      }));
+    }
+
+    function chart(seq) {
+      const box = $('[data-st-chart]');
+      if (!seq.length || !seq.some((x) => x.n)) { box.replaceChildren(el('p', 'st__empty', 'Pas encore de visites sur cette période.')); return; }
+      const max = Math.max(...seq.map((x) => x.n));
+      const W = 1000;
+      const H = 220;
+      const gap = seq.length > 40 ? 2 : 6;
+      const bw = (W - gap * (seq.length - 1)) / seq.length;
+      const ns = 'http://www.w3.org/2000/svg';
+      const svg = document.createElementNS(ns, 'svg');
+      svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+      svg.setAttribute('preserveAspectRatio', 'none');
+      svg.setAttribute('role', 'img');
+      svg.setAttribute('aria-label', `Visites : ${seq.map((x) => `${x.label} ${x.n}`).join(', ')}`);
+      seq.forEach((x, i) => {
+        const h = max ? Math.max(x.n ? 3 : 0, (x.n / max) * (H - 6)) : 0;
+        const r = document.createElementNS(ns, 'rect');
+        r.setAttribute('x', String(i * (bw + gap)));
+        r.setAttribute('y', String(H - h));
+        r.setAttribute('width', String(Math.max(1, bw)));
+        r.setAttribute('height', String(h));
+        r.setAttribute('class', x.today ? 'st__bar-now' : 'st__bar-col');
+        const t = document.createElementNS(ns, 'title');
+        t.textContent = `${x.label} : ${stNum(x.n)} visite${x.n > 1 ? 's' : ''}`;
+        r.append(t);
+        svg.append(r);
+      });
+      const axis = el('div', 'st__axis');
+      axis.append(el('span', '', seq[0].label), el('span', '', `max ${stNum(max)} par ${seq.length > 40 || days === 365 ? 'mois' : 'jour'}`), el('span', '', seq[seq.length - 1].label));
+      box.replaceChildren(svg, axis);
+    }
+
+    function render(d) {
+      const hits = (d.hits && d.hits.hits) || [];
+      const pages = hits.filter((h) => !h.event);
+      const events = hits.filter((h) => h.event);
+      const visits = pages.reduce((a, h) => a + (h.count || 0), 0);
+
+      // Courbe : par jour (7 et 30 jours), par mois (12 mois)
+      const perDay = new Map();
+      pages.forEach((h) => (h.stats || []).forEach((x) => perDay.set(x.day, (perDay.get(x.day) || 0) + (x.daily || 0))));
+      const today = new Date();
+      const iso = (dt) => `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())}`;
+      let seq = [];
+      if (days === 365) {
+        for (let m = 11; m >= 0; m -= 1) {
+          const dt = new Date(today.getFullYear(), today.getMonth() - m, 1);
+          const key = `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}`;
+          let n = 0;
+          perDay.forEach((v, k) => { if (k.startsWith(key)) n += v; });
+          seq.push({ label: dt.toLocaleDateString('fr-FR', { month: 'short', year: '2-digit' }), n, today: m === 0 });
+        }
+      } else {
+        for (let i = days - 1; i >= 0; i -= 1) {
+          const dt = new Date(today.getFullYear(), today.getMonth(), today.getDate() - i);
+          seq.push({ label: dt.toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' }), n: perDay.get(iso(dt)) || 0, today: i === 0 });
+        }
+      }
+      chart(seq);
+
+      // Vidéos : ouvertures, part regardée, partages
+      const vids = new Map();
+      const row = (key, name) => {
+        if (!vids.has(key)) vids.set(key, { key, name, open: null, 25: 0, 50: 0, 75: 0, fin: 0, share: 0 });
+        const r = vids.get(key);
+        if (name && (!r.name || r.name.length < name.length)) r.name = name;
+        return r;
+      };
+      const after = (t) => String(t || '').replace(/^[^:]*:\s*/, '').trim();
+      const contacts = { mail: 0, copie: 0, instagram: 0 };
+      events.forEach((h) => {
+        let m = h.path.match(/^video-(.+)-vu-(25|50|75|fin)$/);
+        if (m) { row(m[1], after(h.title))[m[2]] += h.count; return; }
+        m = h.path.match(/^video-(.+)$/);
+        if (m) { const r = row(m[1], after(h.title)); r.open = (r.open || 0) + h.count; return; }
+        m = h.path.match(/^partage-(.+)$/);
+        if (m) { row(m[1], after(h.title)).share += h.count; return; }
+        m = h.path.match(/^contact-(mail|copie|instagram)$/);
+        if (m) contacts[m[1]] += h.count;
+      });
+      // Les projets les plus ouverts d'abord ; les vidéos d'un carrousel juste sous leur projet
+      const all = [...vids.values()];
+      const tops = all.filter((r) => r.open != null).sort((a, b) => b.open - a.open || a.name.localeCompare(b.name));
+      const kids = all.filter((r) => r.open == null).sort((a, b) => b[25] - a[25] || a.name.localeCompare(b.name));
+      const list = [];
+      tops.forEach((t) => { list.push(t); kids.filter((k) => k.key.startsWith(`${t.key}-`)).forEach((k) => list.push(k)); });
+      kids.forEach((k) => { if (!list.includes(k)) list.push(k); });
+      const opened = list.reduce((a, r) => a + (r.open || 0), 0);
+      const fin = list.reduce((a, r) => a + r.fin, 0);
+      const contactsTotal = contacts.mail + contacts.copie + contacts.instagram;
+
+      // Chiffres clés
+      const kpi = (label, value, sub) => {
+        const b = el('div', 'st__kpi');
+        b.append(el('span', 'st__kpi-l', label), el('b', 'st__kpi-v', value), el('span', 'st__kpi-s', sub || ''));
+        return b;
+      };
+      $('[data-st-kpis]').replaceChildren(
+        kpi('Visites', stNum(visits), 'personnes venues sur le site'),
+        kpi('Vidéos ouvertes', stNum(opened), visits ? `${stPct(opened, visits)} des visites` : ''),
+        kpi('Vues jusqu\'au bout', stNum(fin), opened ? `${stPct(fin, opened)} des ouvertures` : ''),
+        kpi('Contacts', stNum(contactsTotal), 'mail, adresse copiée, Instagram'),
+      );
+
+      // Tableau des vidéos
+      const tbl = $('[data-st-videos]');
+      const head = el('tr');
+      ['Vidéo', 'Ouvertures', '25 %', '50 %', '75 %', 'Jusqu\'au bout', 'Partages'].forEach((t) => head.append(el('th', '', t)));
+      const thead = el('thead');
+      thead.append(head);
+      const tbody = el('tbody');
+      const cell = (n, base) => (n ? `${stNum(n)}${base ? ` (${stPct(n, base)})` : ''}` : '—');
+      list.forEach((r) => {
+        const tr = el('tr');
+        // Vidéo d'un carrousel : on la compare aux ouvertures du projet
+        const parent = r.open == null ? list.find((q) => q.open != null && r.key.startsWith(`${q.key}-`)) : null;
+        const base = r.open || (parent ? parent.open : 0);
+        if (parent) tr.className = 'st__sub';
+        tr.append(el('th', '', r.name || '—'), el('td', '', r.open == null ? '—' : stNum(r.open)),
+          el('td', '', cell(r[25], base)), el('td', '', cell(r[50], base)), el('td', '', cell(r[75], base)),
+          el('td', r.fin ? 'st__fin' : '', cell(r.fin, base)), el('td', '', r.share ? stNum(r.share) : '—'));
+        tbody.append(tr);
+      });
+      if (!list.length) {
+        const tr = el('tr');
+        const td = el('td', 'st__empty', 'Aucune vidéo ouverte sur cette période.');
+        td.colSpan = 7;
+        tr.append(td);
+        tbody.append(tr);
+      }
+      tbl.replaceChildren(thead, tbody);
+
+      // Sources, écrans, contacts
+      const refs = ((d.refs && d.refs.stats) || []).map((r) => ({ name: r.name ? r.name.replace(/^www\./, '') : 'Direct ou inconnu', count: r.count || 0 }));
+      bars('[data-st-refs]', refs, 'Pas encore de données.');
+      const sizes = ((d.sizes && d.sizes.stats) || []).map((r) => ({ name: ST_SIZES[String(r.name || 'unknown').toLowerCase()] || r.name, count: r.count || 0 }));
+      bars('[data-st-sizes]', sizes, 'Pas encore de données.');
+      bars('[data-st-contacts]', [
+        { name: 'Clic sur l\'adresse mail', count: contacts.mail },
+        { name: 'Adresse mail copiée', count: contacts.copie },
+        { name: 'Clic vers Instagram', count: contacts.instagram },
+      ], 'Aucun contact sur cette période.');
+    }
+
+    await load();
+  }
+
+  /* ======================================================================
      DÉMARRAGE
      ====================================================================== */
   async function whoami(sb, session) {
@@ -2428,6 +2685,10 @@
     // Essai du portfolio sur l'ordinateur, sans compte ni envoi
     if (params.has('portfolio') && params.has('mock') && /^(127\.0\.0\.1|localhost)$/.test(location.hostname)) {
       startPortfolio(pfMock());
+      return;
+    }
+    if (params.has('stats') && params.has('mock') && /^(127\.0\.0\.1|localhost)$/.test(location.hostname)) {
+      startStats(stMock());
       return;
     }
     if (DEMO) {
@@ -2460,6 +2721,7 @@
     const me = await whoami(sb, session);
     if (PID) startReview(liveAdapter(sb, PID, me));
     else if (params.has('portfolio') && me.role === 'team') startPortfolio(pfLive(sb));
+    else if (params.has('stats') && me.role === 'team') startStats(stLive(sb));
     else startHub(sb, me);
   }
 

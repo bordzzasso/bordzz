@@ -1,8 +1,15 @@
 /* ==========================================================================
    BORDZZ — statistiques (GoatCounter, sans cookies)
    Le compteur se charge si js/config.js le demande (stats.goatcounter).
-   Les évènements du site (« bz:track ») deviennent des évènements GoatCounter :
-   les vidéos lancées.
+   Les évènements du site (« bz:track ») deviennent des évènements GoatCounter.
+   Dans GoatCounter, tapez le nom d'une vidéo dans le filtre pour tout voir d'un coup :
+     video-<nom>            vidéo ouverte
+     video-<nom>-vu-25/50/75  part réellement regardée (sauter en avant ne compte pas)
+     video-<nom>-vu-fin     regardée jusqu'au bout (95 % ou plus)
+     partage-<nom>          « Lien à ce moment » copié
+     contact-mail / contact-copie / contact-instagram   clics vers l'association
+   Pour ne pas compter vos propres visites : ouvrez une fois bordzz.fr/#toggle-goatcounter
+   sur chacun de vos appareils (même lien pour réactiver).
    ========================================================================== */
 (() => {
   'use strict';
@@ -28,8 +35,17 @@
     const d = e.detail || {};
     let path = '';
     let title = '';
-    if (d.name === 'video') { path = `video-${slug(d.title)}`; title = `Vidéo : ${d.title}`; }
-    else return;
+    if (d.name === 'video') { path = `video-${slug(d.title)}`; title = `Vidéo ouverte : ${d.title}`; }
+    else if (d.name === 'watch') {
+      path = `video-${slug(d.title)}-vu-${d.step}`;
+      title = d.step === 'fin' ? `Vidéo vue jusqu'au bout : ${d.title}` : `Vidéo vue à ${d.step} % : ${d.title}`;
+    } else if (d.name === 'share') { path = `partage-${slug(d.title)}`; title = `Lien à un moment copié : ${d.title}`; }
+    else if (d.name === 'contact') {
+      const what = { mail: 'clic sur l\'adresse mail', copie: 'adresse mail copiée', instagram: 'clic vers Instagram' }[d.what];
+      if (!what) return;
+      path = `contact-${d.what}`;
+      title = `Contact : ${what}`;
+    } else return;
     send({ path, title, event: true });
   });
 })();

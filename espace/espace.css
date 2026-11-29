@@ -678,3 +678,48 @@ body:has(.gate:not([hidden])), body:has(.hub:not([hidden])) { height: auto; over
 }
 a.link { color: inherit; }
 .pfr__acts .ctl:disabled { opacity: 0.25; pointer-events: none; }
+
+/* ==========================================================================
+   Statistiques du site (équipe)
+   ========================================================================== */
+.st__bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 20px; margin: 0 0 18px; }
+.st__periods { display: flex; flex-wrap: wrap; gap: 6px; }
+.st__periods .chip[aria-pressed="true"] { background: var(--paper-3); color: var(--ink); border-color: var(--paper-3); }
+.st__state { margin: 0; font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; opacity: 0.6; }
+.st__kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1px; margin: 0 0 18px; background: var(--line); border: 1px solid var(--line); }
+.st__kpi { display: grid; gap: 6px; padding: 18px; background: var(--bg); }
+.st__kpi-l { font-size: 10.5px; letter-spacing: 0.08em; text-transform: uppercase; opacity: 0.6; }
+.st__kpi-v { font-size: clamp(2rem, 4vw, 3rem); font-weight: 800; font-stretch: 75%; line-height: 0.95; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+.st__kpi-s { font-size: 11px; opacity: 0.55; }
+.st__card { margin: 0 0 18px; padding: 18px; border: 1px solid var(--line-2); background: var(--bg); }
+.st__h { margin: 0 0 14px; font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; }
+.st__hint { max-width: 75ch; margin: -6px 0 14px; font-size: 12px; line-height: 1.55; opacity: 0.6; }
+.st__grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 18px; }
+.st__chart svg { display: block; width: 100%; height: 200px; }
+.st__bar-col { fill: var(--paper-2); }
+.st__bar-now { fill: var(--rec); }
+.st__chart rect:hover { fill: var(--paper-3); }
+.st__axis { display: flex; justify-content: space-between; gap: 10px; margin-top: 8px; font-size: 10.5px; opacity: 0.55; text-transform: uppercase; letter-spacing: 0.04em; }
+.st__bars { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.st__row { display: grid; grid-template-columns: 11em minmax(0, 1fr) 7.5em; align-items: center; gap: 12px; font-size: 12.5px; }
+.st__name { overflow-wrap: anywhere; }
+.st__track { height: 8px; background: var(--bg-3); }
+.st__fill { display: block; height: 100%; background: var(--rec); }
+.st__val { font-variant-numeric: tabular-nums; opacity: 0.75; white-space: nowrap; text-align: right; }
+.st__empty { font-size: 12px; opacity: 0.6; }
+.st__scroll { overflow-x: auto; }
+.st__table { width: 100%; border-collapse: collapse; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.st__table th, .st__table td { padding: 9px 10px; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; }
+.st__table thead th { font-size: 10px; font-weight: 400; letter-spacing: 0.08em; text-transform: uppercase; opacity: 0.6; }
+.st__table th:first-child { text-align: left; white-space: normal; min-width: 180px; font-weight: 700; }
+.st__table thead th:first-child { font-weight: 400; }
+.st__table .st__fin { color: var(--rec); }
+.st__table tr.st__sub th:first-child { padding-left: 26px; font-weight: 400; opacity: 0.8; }
+.st__table tr.st__sub th:first-child::before { content: "↳ "; opacity: 0.5; }
+
+@media (max-width: 800px) {
+  .st__kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .st__grid { grid-template-columns: 1fr; }
+  .st__chart svg { height: 150px; }
+  .st__row { grid-template-columns: 8.5em minmax(0, 1fr) 6.5em; }
+}

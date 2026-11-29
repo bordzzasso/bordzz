@@ -980,6 +980,57 @@ revoke execute on function public.bunny_upload_start(uuid, text), public.bunny_v
 grant execute on function public.bunny_upload_start(uuid, text), public.bunny_video_status(text), public.bunny_upload_cancel(text) to authenticated;
 
 -- --------------------------------------------------------------------------
+-- Statistiques du site : la page « Statistiques » de l'espace équipe lit les
+-- chiffres de GoatCounter avec une clé de lecture rangée dans le coffre
+-- (Vault) sous le nom goatcounter_api_key (GoatCounter → votre nom → API).
+-- --------------------------------------------------------------------------
+create or replace function public._gc_get(p_path text) returns jsonb
+language plpgsql security definer set search_path = public, extensions as $$
+declare
+  k text;
+  r record;
+begin
+  if p_path !~ '^/stats/[a-z]+\?[A-Za-z0-9=&:_.-]+$' then raise exception 'Demande de statistiques invalide.'; end if;
+  select decrypted_secret into k from vault.decrypted_secrets where name = 'goatcounter_api_key' limit 1;
+  if k is null then raise exception 'La clé GoatCounter n''est pas dans le coffre (goatcounter_api_key).'; end if;
+  perform extensions.http_set_curlopt('CURLOPT_TIMEOUT', '20');
+  select * into r from extensions.http((
+    'GET', 'https://bordzz.goatcounter.com/api/v0' || p_path,
+    array[extensions.http_header('Authorization', 'Bearer ' || trim(k)), extensions.http_header('Accept', 'application/json')],
+    null, null
+  )::extensions.http_request);
+  if r.status in (401, 403) then
+    raise exception 'GoatCounter refuse la clé (goatcounter_api_key) : vérifiez qu''elle a le droit de lire les statistiques.';
+  end if;
+  if r.status is null or r.status not between 200 and 299 then
+    raise exception 'GoatCounter a répondu % : %', r.status, left(coalesce(r.content, ''), 200);
+  end if;
+  return r.content::jsonb;
+end $$;
+
+-- Les chiffres d'une période (7 à 400 jours) : pages et évènements, sources, appareils
+create or replace function public.site_stats(p_days int default 30) returns jsonb
+language plpgsql security definer set search_path = public, extensions as $$
+declare
+  d int := least(greatest(coalesce(p_days, 30), 1), 400);
+  q text;
+begin
+  if not public.is_team() then raise exception 'Réservé à l''équipe BORDZZ.'; end if;
+  q := '?start=' || to_char((now() - make_interval(days => d)) at time zone 'UTC', 'YYYY-MM-DD"T"HH24":00:00Z"')
+    || '&end=' || to_char((now() + interval '1 hour') at time zone 'UTC', 'YYYY-MM-DD"T"HH24":00:00Z"');
+  return jsonb_build_object(
+    'days', d,
+    'hits', public._gc_get('/stats/hits' || q || '&limit=100'),
+    'refs', public._gc_get('/stats/toprefs' || q || '&limit=12'),
+    'sizes', public._gc_get('/stats/sizes' || q || '&limit=8')
+  );
+end $$;
+
+revoke execute on function public._gc_get(text) from public, anon, authenticated;
+revoke execute on function public.site_stats(int) from public, anon;
+grant execute on function public.site_stats(int) to authenticated;
+
+-- --------------------------------------------------------------------------
 -- Portfolio du site : dépôt temporaire des fichiers (vidéos, vignettes,
 -- aperçus) le temps que la fonction « portfolio » les envoie sur GitHub, puis
 -- les efface. Réservé à l'équipe. 25 Mo par fichier au plus.

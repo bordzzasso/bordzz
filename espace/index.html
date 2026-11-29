@@ -12,9 +12,9 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Martian+Mono:wdth,wght@75..112.5,100..800&display=swap">
-  <link rel="stylesheet" href="espace.css?v=12">
+  <link rel="stylesheet" href="espace.css?v=14">
   <script src="../js/config.js?v=2026-11-30" defer></script>
-  <script src="espace.js?v=18" defer></script>
+  <script src="espace.js?v=20" defer></script>
 </head>
 <body>
   <p class="toast" data-toast role="alert" hidden></p>
@@ -56,7 +56,7 @@
     <header class="top top--hub">
       <a class="top__logo" href="../" aria-label="BORDZZ"><span class="top__mark" aria-hidden="true"></span></a>
       <div class="top__title"><p class="top__client" data-hub-kicker>Espace client</p><h1 id="hub-title">Projets</h1></div>
-      <div class="me"><a class="link" href="?portfolio" data-pf-link hidden>Portfolio du site</a> <span data-me-email></span> <button class="link" type="button" data-logout>Se déconnecter</button></div>
+      <div class="me"><a class="link" href="?portfolio" data-pf-link hidden>Portfolio du site</a> <a class="link" href="?stats" data-stats-link hidden>Statistiques</a> <span data-me-email></span> <button class="link" type="button" data-logout>Se déconnecter</button></div>
     </header>
     <div class="hub__body">
       <ol class="projects" data-projects></ol>
@@ -84,7 +84,7 @@
     <header class="top top--hub">
       <a class="top__logo" href="../" aria-label="BORDZZ"><span class="top__mark" aria-hidden="true"></span></a>
       <div class="top__title"><p class="top__client">Espace équipe</p><h1 id="pf-title">Portfolio du site</h1></div>
-      <div class="me"><a class="link" href="./">← Projets clients</a> <a class="link" href="../#projets" target="_blank" rel="noopener">Voir le site ↗</a> <button class="link" type="button" data-logout data-live-only>Se déconnecter</button></div>
+      <div class="me"><a class="link" href="./">← Projets clients</a> <a class="link" href="?stats">Statistiques</a> <a class="link" href="../#projets" target="_blank" rel="noopener">Voir le site ↗</a> <button class="link" type="button" data-logout data-live-only>Se déconnecter</button></div>
     </header>
     <div class="hub__body">
       <div class="pf__bar">
@@ -97,6 +97,44 @@
       <ol class="pf__list" data-pf-list></ol>
       <button class="btn" type="button" data-pf-add>Ajouter un projet</button>
       <p class="pf__note">Vos changements restent en brouillon dans ce navigateur jusqu'à « Publier sur le site » : le site est alors à jour en une minute environ. Vidéos en MP4, 25 Mo au plus. Plus lourde, mettez-la sur YouTube ou Vimeo et collez le lien.</p>
+    </div>
+  </section>
+
+  <!-- ==================== Statistiques du site (équipe) ==================== -->
+  <section class="hub st" data-screen="stats" hidden aria-labelledby="st-title">
+    <header class="top top--hub">
+      <a class="top__logo" href="../" aria-label="BORDZZ"><span class="top__mark" aria-hidden="true"></span></a>
+      <div class="top__title"><p class="top__client">Espace équipe</p><h1 id="st-title">Statistiques du site</h1></div>
+      <div class="me"><a class="link" href="./">← Projets clients</a> <a class="link" href="?portfolio">Portfolio</a> <a class="link" href="https://bordzz.goatcounter.com" target="_blank" rel="noopener">GoatCounter ↗</a> <button class="link" type="button" data-logout data-live-only>Se déconnecter</button></div>
+    </header>
+    <div class="hub__body">
+      <div class="st__bar">
+        <div class="st__periods" role="group" aria-label="Période">
+          <button class="chip" type="button" data-st-days="7" aria-pressed="false">7 jours</button>
+          <button class="chip" type="button" data-st-days="30" aria-pressed="true">30 jours</button>
+          <button class="chip" type="button" data-st-days="365" aria-pressed="false">12 mois</button>
+        </div>
+        <p class="st__state" data-st-state>Chargement…</p>
+      </div>
+      <div class="st__kpis" data-st-kpis></div>
+      <section class="st__card">
+        <h2 class="st__h">Visites</h2>
+        <div class="st__chart" data-st-chart></div>
+      </section>
+      <div class="st__grid">
+        <section class="st__card"><h2 class="st__h">D'où viennent les visiteurs</h2><ol class="st__bars" data-st-refs></ol></section>
+        <section class="st__card"><h2 class="st__h">Sur quel écran</h2><ol class="st__bars" data-st-sizes></ol></section>
+      </div>
+      <section class="st__card">
+        <h2 class="st__h">Les vidéos</h2>
+        <p class="st__hint">Combien de personnes ont ouvert chaque vidéo, et jusqu'où elles l'ont vraiment regardée (sauter en avant ne compte pas). Entre parenthèses&nbsp;: la part des personnes qui l'ont ouverte.</p>
+        <div class="st__scroll"><table class="st__table" data-st-videos></table></div>
+      </section>
+      <section class="st__card">
+        <h2 class="st__h">Contacts</h2>
+        <ol class="st__bars" data-st-contacts></ol>
+      </section>
+      <p class="pf__note">Chiffres de GoatCounter, sans cookies&nbsp;: une même personne n'est comptée qu'une fois par page ou par action sur la période. La part regardée et les clics de contact sont mesurés depuis le 30&nbsp;novembre&nbsp;2026. Vos propres visites ne sont pas comptées si vous avez ouvert bordzz.fr/#toggle-goatcounter sur votre appareil.</p>
     </div>
   </section>
 
