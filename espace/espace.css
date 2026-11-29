@@ -524,7 +524,7 @@ body:has(.gate:not([hidden])), body:has(.hub:not([hidden])) { height: auto; over
 .hub__body { width: min(1100px, 100%); margin: 0 auto; padding: clamp(18px, 3vw, 36px) clamp(14px, 2vw, 24px) 60px; }
 .projects { display: grid; gap: 1px; margin: 0; padding: 0; list-style: none; background: var(--line); border: 1px solid var(--line); }
 .projects:empty { display: none; }
-.pcard { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 8px 24px; padding: 18px 20px; background: var(--bg); text-decoration: none; transition: background-color 0.2s; }
+.pcard { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 8px 24px; padding: 18px 20px; background: var(--bg); color: var(--rec); text-decoration: none; transition: background-color 0.2s; }
 .pcard:hover { background: var(--bg-2); }
 .pcard__client { font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.08em; opacity: 0.55; }
 .pcard__title { display: block; margin-top: 4px; font-size: clamp(1.1rem, 2vw, 1.5rem); font-weight: 800; font-stretch: 75%; line-height: 1; letter-spacing: -0.02em; text-transform: uppercase; }
@@ -581,3 +581,8 @@ body:has(.gate:not([hidden])), body:has(.hub:not([hidden])) { height: auto; over
 .mlog__st { white-space: nowrap; font-weight: 700; }
 .mlog__st.is-bad { white-space: normal; color: #a11a06; grid-column: 1 / -1; }
 .mlog li.mlog__empty { display: block; color: #4a4a48; }
+
+/* Lien discret vers l'entrée de l'équipe */
+.gate__team { display: inline-block; margin-top: 18px; font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: inherit; opacity: 0.45; text-decoration: none; border-bottom: 1px solid currentColor; }
+.gate__team:hover { opacity: 1; }
+.gate__team[hidden] { display: none; }

@@ -12,9 +12,9 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Martian+Mono:wdth,wght@75..112.5,100..800&display=swap">
-  <link rel="stylesheet" href="espace.css?v=6">
+  <link rel="stylesheet" href="espace.css?v=8">
   <script src="../js/config.js?v=2026-11-28c" defer></script>
-  <script src="espace.js?v=11" defer></script>
+  <script src="espace.js?v=13" defer></script>
 </head>
 <body>
   <p class="toast" data-toast role="alert" hidden></p>
@@ -24,8 +24,8 @@
     <span class="crop crop--tl"></span><span class="crop crop--tr"></span><span class="crop crop--bl"></span><span class="crop crop--br"></span>
     <div class="gate__box">
       <a class="gate__logo" href="../" aria-label="BORDZZ"><span class="top__mark" aria-hidden="true"></span></a>
-      <h1 id="gate-title">Espace client</h1>
-      <p class="gate__lead">Vos montages, vos retours, image par image.</p>
+      <h1 id="gate-title" data-gate-title>Espace client</h1>
+      <p class="gate__lead" data-gate-lead>Vos montages, vos retours, image par image.</p>
 
       <form class="gate__form" data-login-form>
         <label class="field"><span>Votre email</span>
@@ -46,7 +46,8 @@
         <button class="btn" type="submit">Me connecter</button>
         <button class="link" type="button" data-otp-back>Utiliser une autre adresse</button>
       </form>
-      <p class="gate__note">Pas de mot de passe à retenir&nbsp;: on vous envoie un lien à chaque connexion. Utilisez l'email que vous avez donné à BORDZZ.</p>
+      <p class="gate__note" data-gate-note>Pas de mot de passe à retenir&nbsp;: on vous envoie un lien à chaque connexion. Utilisez l'email que vous avez donné à BORDZZ.</p>
+      <a class="gate__team" href="?equipe" data-gate-team>Équipe BORDZZ&nbsp;→</a>
     </div>
   </section>
 
@@ -54,7 +55,7 @@
   <section class="hub" data-screen="projects" hidden aria-labelledby="hub-title">
     <header class="top top--hub">
       <a class="top__logo" href="../" aria-label="BORDZZ"><span class="top__mark" aria-hidden="true"></span></a>
-      <div class="top__title"><p class="top__client">Espace client</p><h1 id="hub-title">Projets</h1></div>
+      <div class="top__title"><p class="top__client" data-hub-kicker>Espace client</p><h1 id="hub-title">Projets</h1></div>
       <div class="me"><span data-me-email></span> <button class="link" type="button" data-logout>Se déconnecter</button></div>
     </header>
     <div class="hub__body">

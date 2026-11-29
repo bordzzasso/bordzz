@@ -1328,6 +1328,15 @@
     let mode = 'link';
     if (hashError) toast(fr(hashError));
 
+    // Entrée de l'équipe (bordzz.fr/espace/?equipe) : même connexion, présentée pour l'équipe
+    const teamGate = new URLSearchParams(location.search).has('equipe');
+    if (teamGate) {
+      document.title = 'Espace équipe · BORDZZ';
+      $('[data-gate-title]').textContent = 'Espace équipe';
+      $('[data-gate-lead]').textContent = 'Projets, versions et retours des clients.';
+      $('[data-gate-note]').textContent = 'Réservé à l\'équipe BORDZZ : connectez-vous avec l\'email enregistré dans l\'équipe. Les clients passent par bordzz.fr/espace/.';
+      $('[data-gate-team]').hidden = true;
+    }
     modeBtn.addEventListener('click', () => {
       mode = mode === 'link' ? 'password' : 'link';
       passWrap.hidden = mode !== 'password';
@@ -1379,6 +1388,7 @@
       form.hidden = false;
       email.focus();
     });
+    if (teamGate) modeBtn.click(); // l'équipe se connecte d'abord par mot de passe
     email.focus();
   }
 
@@ -1388,6 +1398,7 @@
   async function startHub(sb, me) {
     show('projects');
     $('[data-me-email]').textContent = `${me.name} · ${me.email}${me.role === 'team' ? ' · équipe BORDZZ' : ''}`;
+    if (me.role === 'team') { $('[data-hub-kicker]').textContent = 'Espace équipe'; document.title = 'Espace équipe · BORDZZ'; }
     const [p, v, r] = await Promise.all([
       sb.from('projects').select('id,title,client_name,rounds_allowed,approved_version,created_at').order('created_at', { ascending: false }),
       sb.from('versions').select('project_id,n,created_at'),
