@@ -29,7 +29,7 @@
     if (/^#p=/.test(location.hash)) document.documentElement.classList.add('intro-seen');
   </script>
   <script src="js/config.js?v=2026-11-30" defer></script>
-  <script src="js/main.js?v=2026-11-28" defer></script>
+  <script src="js/main.js?v=2026-11-30" defer></script>
   <script src="js/stats.js?v=2026-11-30" defer></script>
 </head>
 <body>
@@ -287,18 +287,12 @@
       </div>
 
       <!--
-        AJOUTER UN PROJET : copier un <li class="project"> ci-dessous et adapter.
-        - data-category : aftermovie | clip | festival | concert | sport
-          (les filtres des catégories vides sont masqués automatiquement)
-        - href : la vidéo complète (fichier .mp4, ou lien YouTube / Vimeo)
-        - <video src="…-preview.mp4" poster="….jpg"> : aperçu muet de quelques secondes + vignette 16:9
-          (on peut aussi mettre simplement <img src="….jpg" alt="">)
-        - CARROUSEL (plusieurs vidéos dans un projet) : ajouter après le </a> une liste
-          <ol class="project__reel" hidden> avec une ligne par vidéo :
-          <li><a href="vidéo.mp4" data-poster="vignette.jpg">Titre</a></li>
-          (voir le projet The Weeknd ; la 1re vidéo est celle qui s'ouvre en premier)
+        PORTFOLIO : les projets se gèrent depuis l'espace équipe (bordzz.fr/espace/?portfolio).
+        La liste est dans data/portfolio.json ; tout ce qui est entre les deux repères ci-dessous
+        est réécrit à chaque publication. Ne pas le modifier à la main.
       -->
       <ul class="projects" data-view="list">
+        <!-- portfolio:start -->
         <li class="project" data-category="aftermovie" data-reveal>
           <a class="project__link" href="assets/video/projects/les-ardentes.mp4" data-cursor="Lecture">
             <span class="project__n">001</span>
@@ -353,6 +347,7 @@
             <span class="project__year">2026</span>
           </a>
         </li>
+        <!-- portfolio:end -->
       </ul>
     </section>
 

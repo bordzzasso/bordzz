@@ -1655,6 +1655,7 @@
 
     const form = $('[data-new-project]');
     form.hidden = !team;
+    $('[data-pf-link]').hidden = !team;
     if (!team) return;
     const codeInput = $('[data-new-code]');
     const newCode = () => {
@@ -1685,6 +1686,701 @@
   }
 
   /* ======================================================================
+     PORTFOLIO DU SITE (équipe) : ajouter, modifier, retirer, réordonner les
+     projets de bordzz.fr. Les fichiers passent par un dépôt temporaire
+     (Supabase), puis la fonction « portfolio » les publie sur GitHub.
+     ====================================================================== */
+  const PF_CATS = { aftermovie: 'Aftermovie', clip: 'Clip', festival: 'Festival', concert: 'Concert', sport: 'Sport' };
+  const PF_MAX = 25 * 1048576;
+  const PF_DRAFT = 'bz-portfolio-draft-v1';
+  const PF_LINK = /^https:\/\/(www\.)?(youtube\.com|youtu\.be|vimeo\.com|player\.vimeo\.com)\/[^\s"<>]+$/i;
+  const pfWait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const pfSize = (b) => (b >= 1e9 ? `${(b / 1073741824).toFixed(1)} Go` : `${(b / 1048576).toFixed(b >= 1e8 ? 0 : 1)} Mo`).replace('.', ',');
+  const pfIsPath = (s) => typeof s === 'string' && s.startsWith('assets/');
+
+  // Accès au serveur : en ligne (Supabase + fonction « portfolio »)
+  function pfLive(sb) {
+    async function call(body) {
+      const { data, error } = await sb.functions.invoke('portfolio', { body });
+      if (error) {
+        // Le message de la fonction elle-même, sinon on explique ce qui coince
+        let msg = error.message || '';
+        const status = error.context && error.context.status;
+        let fromServer = false;
+        try { const j = await error.context.json(); if (j && j.error) { msg = j.error; fromServer = true; } } catch (e) { /* rien */ }
+        if (!fromServer) {
+          if (status === 404) msg = 'La fonction « portfolio » est introuvable : déployez-la dans Supabase (Edge Functions), sous ce nom exact.';
+          else if (status === 401) msg = 'La fonction « portfolio » refuse la connexion : dans Supabase, ouvrez-la et désactivez « Verify JWT » (la fonction vérifie elle-même que vous êtes de l\'équipe).';
+          else if (/Failed to send a request|Failed to fetch|FunctionsFetchError/i.test(msg)) msg = 'La fonction « portfolio » ne répond pas : est-elle bien déployée dans Supabase (Edge Functions) ?';
+        }
+        throw new Error(msg);
+      }
+      return data;
+    }
+    return {
+      list: () => call({ action: 'list' }),
+      async upload(blob, kind, name, onProgress) {
+        const path = `${crypto.randomUUID()}/${name}.${kind === 'image' ? 'jpg' : 'mp4'}`;
+        await loadScript(TUS_JS);
+        const { data: { session } } = await sb.auth.getSession();
+        if (!session) throw new Error('Votre session a expiré : reconnectez-vous.');
+        const host = E.supabaseUrl.replace(/\.supabase\.co\/?$/, '.storage.supabase.co');
+        await new Promise((resolve, reject) => {
+          const up = new window.tus.Upload(blob, {
+            endpoint: `${host}/storage/v1/upload/resumable`,
+            retryDelays: [0, 3000, 5000, 10000, 20000],
+            headers: { authorization: `Bearer ${session.access_token}`, apikey: E.supabaseKey, 'x-upsert': 'true' },
+            uploadDataDuringCreation: true,
+            removeFingerprintOnSuccess: true,
+            storeFingerprintForResuming: false,
+            metadata: { bucketName: 'portfolio-inbox', objectName: path, contentType: kind === 'image' ? 'image/jpeg' : 'video/mp4', cacheControl: '60' },
+            chunkSize: 6 * 1024 * 1024,
+            onProgress: (a, b) => onProgress && onProgress(b ? a / b : 0),
+            onSuccess: resolve,
+            onError: (e) => {
+              const m = String((e && e.message) || e);
+              if (/row-level security|403|Unauthorized/i.test(m)) reject(new Error('Le dépôt temporaire refuse le fichier : relancez supabase/schema.sql dans Supabase.'));
+              else if (/413|too large|exceeded/i.test(m)) reject(new Error('Fichier trop lourd (25 Mo au plus).'));
+              else reject(new Error(`Envoi interrompu : ${m.slice(0, 160)}`));
+            },
+          });
+          up.start();
+        });
+        return call({ action: 'stage', path, kind });
+      },
+      save: (base, projects) => call({ action: 'save', base, projects }),
+    };
+  }
+
+  // Essai sur l'ordinateur (127.0.0.1, ?portfolio&mock) : rien ne part, tout est simulé
+  function pfMock() {
+    window.__pfBlobs = [];
+    return {
+      async list() {
+        if (window.__pfLive) return JSON.parse(JSON.stringify(window.__pfLive));
+        const j = await (await fetch('../data/portfolio.json', { cache: 'no-store' })).json();
+        return { base: 'essai-0', projects: j.projects };
+      },
+      async upload(blob, kind, name, onProgress) {
+        for (let i = 1; i <= 8; i += 1) { if (onProgress) onProgress(i / 8); await pfWait(30); }
+        window.__pfBlobs.push({ kind, name, blob });
+        return { blob: (window.__pfBlobs.length.toString(16)).padStart(40, 'a'), size: blob.size };
+      },
+      async save(base, projects) {
+        window.__pfSaved = projects;
+        window.__pfLive = { base: `essai-${Date.now()}`, projects: JSON.parse(JSON.stringify(projects)).map((p, i) => ({ ...p, id: p.id || `nouveau-${i}` })) };
+        return { ok: true, commit: 'essai', message: 'Portfolio : essai (rien n\'est parti)' };
+      },
+    };
+  }
+
+  /* Vignettes et aperçus fabriqués dans le navigateur */
+  function pfLoadVideo(src) {
+    return new Promise((resolve, reject) => {
+      const v = document.createElement('video');
+      v.muted = true;
+      v.playsInline = true;
+      v.preload = 'auto';
+      v.style.cssText = 'position:fixed;left:-10000px;top:0;width:320px;height:180px;opacity:0;pointer-events:none';
+      v.addEventListener('loadeddata', () => resolve(v), { once: true });
+      v.addEventListener('error', () => { v.remove(); reject(new Error('Cette vidéo ne se lit pas dans le navigateur : exportez-la en MP4 (H.264).')); }, { once: true });
+      v.src = src;
+      document.body.append(v);
+    });
+  }
+  function pfSeek(v, t) {
+    return new Promise((resolve) => {
+      const target = Math.max(0, Math.min(t, (v.duration || t) - 0.05));
+      if (Math.abs(v.currentTime - target) < 0.02 && v.readyState >= 2) { resolve(); return; }
+      v.addEventListener('seeked', () => resolve(), { once: true });
+      v.currentTime = target;
+    });
+  }
+  // Partie de l'image à garder pour remplir un cadre w × h (comme « object-fit: cover »)
+  function pfCrop(sw, sh, w, h) {
+    const r = w / h;
+    if (sw / sh > r) { const cw = sh * r; return [(sw - cw) / 2, 0, cw, sh]; }
+    const ch = sw / r;
+    return [0, (sh - ch) / 2, sw, ch];
+  }
+  function pfDraw(src, sw, sh, w, h, canvas) {
+    const c = canvas || document.createElement('canvas');
+    c.width = w;
+    c.height = h;
+    c.getContext('2d').drawImage(src, ...pfCrop(sw, sh, w, h), 0, 0, w, h);
+    return c;
+  }
+  const pfJpeg = (c, q = 0.82) => new Promise((resolve) => c.toBlob(resolve, 'image/jpeg', q));
+  async function pfFrame(v, t, w, h) {
+    await pfSeek(v, t);
+    return pfDraw(v, v.videoWidth, v.videoHeight, w, h);
+  }
+  async function pfImageFile(file, w, h) {
+    const bmp = await createImageBitmap(file);
+    return pfDraw(bmp, bmp.width, bmp.height, w, h);
+  }
+  const PF_REC = ['video/mp4;codecs=avc1.42E01E', 'video/mp4;codecs=avc1', 'video/mp4']
+    .find((t) => window.MediaRecorder && MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(t));
+  // Aperçu animé : 6 secondes, 640 × 360, muet (comme ceux du site)
+  async function pfPreview(v, start, onProgress) {
+    if (!PF_REC) return null;
+    const seconds = 6;
+    const dur = v.duration || 0;
+    await pfSeek(v, Math.max(0, Math.min(start, dur - seconds - 0.2)));
+    const c = document.createElement('canvas');
+    c.width = 640;
+    c.height = 360;
+    const ctx = c.getContext('2d');
+    const crop = pfCrop(v.videoWidth, v.videoHeight, 640, 360);
+    const draw = () => ctx.drawImage(v, ...crop, 0, 0, 640, 360);
+    draw();
+    const stream = c.captureStream(30);
+    const rec = new MediaRecorder(stream, { mimeType: PF_REC, videoBitsPerSecond: 900000 });
+    const chunks = [];
+    rec.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
+    const stopped = new Promise((r) => { rec.onstop = r; });
+    let running = true;
+    const loop = () => {
+      if (!running) return;
+      draw();
+      if (v.requestVideoFrameCallback) v.requestVideoFrameCallback(loop);
+      else requestAnimationFrame(loop);
+    };
+    rec.start(250);
+    await v.play();
+    loop();
+    const t0 = performance.now();
+    await new Promise((resolve) => {
+      const tick = () => {
+        const sec = (performance.now() - t0) / 1000;
+        if (onProgress) onProgress(Math.min(1, sec / seconds));
+        if (sec >= seconds || v.ended) resolve();
+        else setTimeout(tick, 100);
+      };
+      tick();
+    });
+    running = false;
+    v.pause();
+    rec.stop();
+    await stopped;
+    stream.getTracks().forEach((t) => t.stop());
+    const blob = new Blob(chunks, { type: 'video/mp4' });
+    return blob.size > 1000 ? blob : null;
+  }
+
+  // Choisir une image dans une vidéo avec un curseur (vignette du projet, ou d'une vidéo du carrousel)
+  function pfPicker(root, w, h) {
+    const canvas = $('canvas', root);
+    const range = $('input[type="range"]', root);
+    const img = $('img', root);
+    const empty = $('[data-pick-empty]', root);
+    let v = null;
+    let src = null;
+    let t = 0;
+    let dirty = false;
+    let token = 0;
+    let busy = false;
+    let again = false;
+    const paint = () => { if (v) { pfDraw(v, v.videoWidth, v.videoHeight, w, h, canvas); canvas.hidden = false; if (img) img.hidden = true; if (empty) empty.hidden = true; } };
+    async function ensure() {
+      if (v || !src) return v;
+      const my = ++token;
+      const vv = await pfLoadVideo(src);
+      if (my !== token) { vv.remove(); return null; }
+      v = vv;
+      t = (v.duration || 0) * (Number(range.value) / 1000);
+      return v;
+    }
+    async function show() {
+      if (busy) { again = true; return; }
+      busy = true;
+      try {
+        do {
+          again = false;
+          if (!(await ensure())) return;
+          t = (v.duration || 0) * (Number(range.value) / 1000);
+          await pfSeek(v, t);
+          paint();
+        } while (again);
+      } catch (e) { toast(fr(e)); } finally { busy = false; }
+    }
+    range.addEventListener('input', () => { dirty = true; show(); root.dispatchEvent(new CustomEvent('pick')); });
+    return {
+      // Nouvelle source : url d'une vidéo (fichier choisi ou vidéo du site), ou null. keep : garder l'image actuelle affichée
+      async set(url, { keep = false, imgSrc = '' } = {}) {
+        token += 1;
+        if (v) { v.remove(); v = null; }
+        src = url;
+        dirty = !keep && !!url;
+        range.disabled = !url;
+        if (img) { img.hidden = !imgSrc; if (imgSrc) img.src = imgSrc; }
+        canvas.hidden = true;
+        if (empty) empty.hidden = !!(imgSrc || url);
+        if (url && !keep) await show();
+      },
+      async capture(cw, ch) {
+        if (!(await ensure())) throw new Error('Vidéo indisponible pour la vignette.');
+        return pfFrame(v, t, cw, ch);
+      },
+      async preview(onProgress) {
+        if (!(await ensure())) return null;
+        return pfPreview(v, t, onProgress);
+      },
+      get dirty() { return dirty; },
+      get playable() { return !!src; },
+      destroy() { token += 1; if (v) v.remove(); v = null; },
+    };
+  }
+
+  async function startPortfolio(api) {
+    show('portfolio');
+    document.title = 'Portfolio du site · BORDZZ';
+    const listEl = $('[data-pf-list]');
+    const stateEl = $('[data-pf-state]');
+    const pubBtn = $('[data-pf-publish]');
+    const discardBtn = $('[data-pf-discard]');
+    let live = null;
+    let draft = [];
+
+    const strip = (p) => {
+      const out = { title: p.title, category: p.category, year: p.year, cover: p.cover, preview: p.preview ?? null,
+        videos: p.videos.map((v) => ({ title: v.title || '', src: v.src, poster: v.poster ?? null })) };
+      return p.id ? { id: p.id, ...out } : out;
+    };
+    const sig = (list) => JSON.stringify(list.map(strip));
+    const dirtyAll = () => live && sig(draft) !== sig(live.projects);
+    function saveDraft() {
+      try {
+        if (!dirtyAll()) localStorage.removeItem(PF_DRAFT);
+        else localStorage.setItem(PF_DRAFT, JSON.stringify({ base: live.base, projects: draft }));
+      } catch (e) { toast('Le brouillon n\'a pas pu être gardé dans ce navigateur : publiez avant de fermer la page.'); }
+    }
+
+    async function load(note) {
+      stateEl.textContent = 'Chargement du portfolio…';
+      pubBtn.disabled = true;
+      try {
+        live = await api.list();
+      } catch (e) {
+        stateEl.textContent = fr(e);
+        return;
+      }
+      draft = JSON.parse(JSON.stringify(live.projects));
+      draft.forEach((p) => { p._key = p.id || uid(); });
+      let saved = null;
+      try { saved = JSON.parse(localStorage.getItem(PF_DRAFT) || 'null'); } catch (e) { /* rien */ }
+      if (saved && saved.base === live.base && Array.isArray(saved.projects)) {
+        draft = saved.projects;
+        if (dirtyAll()) toast('Vos changements non publiés ont été retrouvés.', true);
+      } else if (saved) {
+        localStorage.removeItem(PF_DRAFT);
+        toast('Le portfolio a changé depuis votre brouillon : le brouillon a été mis de côté.');
+      }
+      render();
+      if (note) { stateEl.textContent = note; }
+    }
+
+    function render() {
+      const liveSig = new Map(live.projects.map((p) => [p.id, JSON.stringify(strip(p))]));
+      listEl.replaceChildren(...draft.map((p, i) => row(p, i, liveSig)));
+      const changed = dirtyAll();
+      const gone = live.projects.filter((p) => !draft.some((d) => d.id === p.id));
+      stateEl.textContent = changed
+        ? `Changements non publiés${gone.length ? ` · ${plural(gone.length, 'projet retiré', 'projets retirés')}` : ''} · ${plural(draft.length, 'projet', 'projets')} après publication`
+        : `${plural(draft.length, 'projet', 'projets')} en ligne · tout est publié`;
+      stateEl.classList.toggle('is-dirty', !!changed);
+      pubBtn.disabled = !changed;
+      discardBtn.hidden = !changed;
+    }
+
+    function row(p, i, liveSig) {
+      const li = el('li', 'pfr');
+      const img = el('img', 'pfr__img');
+      img.alt = '';
+      img.loading = 'lazy';
+      img.src = p._thumb || (pfIsPath(p.cover) ? `../${p.cover}` : '');
+      const t = el('span', 'pfr__t');
+      t.append(el('b', '', p.title), el('small', '', `${PF_CATS[p.category] || p.category} · ${p.year}${p.videos.length > 1 ? ` · carrousel de ${p.videos.length} vidéos` : ''}${p.preview ? '' : ' · sans aperçu animé'}`));
+      const tag = !p.id || !liveSig.has(p.id) ? 'Nouveau' : liveSig.get(p.id) !== JSON.stringify(strip(p)) ? 'Modifié' : '';
+      if (tag) t.append(el('em', 'pfr__tag', tag));
+      const acts = el('span', 'pfr__acts');
+      const btn = (label, aria, fn, disabled) => {
+        const b = el('button', 'ctl', label);
+        b.type = 'button';
+        b.setAttribute('aria-label', aria);
+        b.title = aria;
+        b.disabled = !!disabled;
+        b.addEventListener('click', fn);
+        return b;
+      };
+      const move = (d) => { const [x] = draft.splice(i, 1); draft.splice(i + d, 0, x); saveDraft(); render(); };
+      acts.append(
+        btn('↑', 'Monter', () => move(-1), i === 0),
+        btn('↓', 'Descendre', () => move(1), i === draft.length - 1),
+        btn('Modifier', `Modifier « ${p.title} »`, () => openEditor(i)),
+        btn('Retirer', `Retirer « ${p.title} » du site`, () => {
+          if (!window.confirm(`Retirer « ${p.title} » du site ? Ses vidéos seront supprimées à la publication.`)) return;
+          draft.splice(i, 1);
+          saveDraft();
+          render();
+        }),
+      );
+      li.append(el('span', 'pfr__n', String(i + 1).padStart(3, '0')), img, t, acts);
+      return li;
+    }
+
+    pubBtn.addEventListener('click', async () => {
+      if (!window.confirm('Publier ces changements sur bordzz.fr ? Le site sera à jour dans une minute environ.')) return;
+      pubBtn.disabled = true;
+      pubBtn.textContent = 'Publication…';
+      try {
+        const r = await api.save(live.base, draft.map(strip));
+        localStorage.removeItem(PF_DRAFT);
+        toast(r.commit ? 'Publié : le site est à jour dans une minute environ.' : 'Rien à publier.', true);
+        await load(r.commit ? 'Publié · le site est à jour dans une minute environ (rechargez la page d\'accueil).' : '');
+      } catch (e) {
+        toast(fr(e));
+        pubBtn.disabled = false;
+      } finally {
+        pubBtn.textContent = 'Publier sur le site';
+      }
+    });
+    discardBtn.addEventListener('click', () => {
+      if (!window.confirm('Annuler tous les changements non publiés ?')) return;
+      draft = JSON.parse(JSON.stringify(live.projects));
+      saveDraft();
+      render();
+    });
+    $('[data-pf-add]').addEventListener('click', () => openEditor(-1));
+    // Le brouillon est gardé dans le navigateur : on ne prévient avant de quitter que pendant un envoi
+    window.addEventListener('beforeunload', (e) => { if (working) { e.preventDefault(); e.returnValue = ''; } });
+
+    /* ----- La fenêtre d'édition ----- */
+    const dlg = $('[data-pfe]');
+    const nameIn = $('[data-pfe-name]');
+    const catIn = $('[data-pfe-cat]');
+    const yearIn = $('[data-pfe-year]');
+    const vidList = $('[data-pfe-videos]');
+    const errEl = $('[data-pfe-err]');
+    const okBtn = $('[data-pfe-ok]');
+    const upBox = $('[data-pfe-up]');
+    const upFill = $('[data-pfe-fill]');
+    const upState = $('[data-pfe-state]');
+    const pickRoot = $('[data-pfe-pick]');
+    const cover = pfPicker(pickRoot, 480, 270);
+    const coverFileWrap = $('[data-pick-filewrap]');
+    const coverFileIn = $('[data-pick-file]');
+    const pickHint = $('[data-pick-hint]');
+    let ed = null;
+    let editing = -1;
+    let working = false;
+    const urls = [];
+    const objUrl = (f) => { const u = URL.createObjectURL(f); urls.push(u); return u; };
+
+    // La source jouable d'une vidéo de l'éditeur (fichier choisi, ou vidéo déjà sur le site)
+    const playSrc = (v) => (v.file ? (v.url || (v.url = objUrl(v.file))) : (!v.link && pfIsPath(v.src) ? `../${v.src}` : null));
+
+    function refreshCover(firstChanged) {
+      const v0 = ed.videos[0];
+      const isLink = !!(v0 && (v0.link || (!v0.file && PF_LINK.test(v0.src || ''))));
+      coverFileWrap.hidden = !isLink;
+      pickHint.hidden = isLink;
+      $('[data-pick-range]').hidden = isLink;
+      if (isLink) {
+        cover.set(null, { imgSrc: ed.coverFile ? objUrl(ed.coverFile) : (pfIsPath(ed.cover) ? `../${ed.cover}` : '') });
+        return;
+      }
+      const src = v0 ? playSrc(v0) : null;
+      const keep = !firstChanged && !!ed.cover && (pfIsPath(ed.cover) || !!ed._thumb);
+      cover.set(src, { keep, imgSrc: keep ? (ed._thumb || `../${ed.cover}`) : '' });
+    }
+
+    function videoRow(v, j) {
+      const multi = ed.videos.length > 1;
+      const li = el('li', 'pfv__item');
+      const head = el('div', 'pfv__head');
+      head.append(el('b', '', j === 0 ? (multi ? 'Vidéo 1 · s\'ouvre en premier' : 'La vidéo') : `Vidéo ${j + 1}`));
+      const tools = el('span', 'pfv__tools');
+      const tool = (label, aria, fn, disabled) => {
+        const b = el('button', 'link', label);
+        b.type = 'button';
+        b.setAttribute('aria-label', aria);
+        b.disabled = !!disabled;
+        b.addEventListener('click', fn);
+        return b;
+      };
+      if (multi) {
+        const mv = (d) => {
+          const [x] = ed.videos.splice(j, 1);
+          ed.videos.splice(j + d, 0, x);
+          renderVideos(j === 0 || j + d === 0);
+        };
+        tools.append(
+          tool('↑', 'Monter cette vidéo', () => mv(-1), j === 0),
+          tool('↓', 'Descendre cette vidéo', () => mv(1), j === ed.videos.length - 1),
+          tool('Retirer', 'Retirer cette vidéo', () => { ed.videos.splice(j, 1); renderVideos(j === 0); }),
+        );
+      }
+      head.append(tools);
+      li.append(head);
+
+      if (multi) {
+        const lab = el('label', 'field field--paper');
+        lab.append(el('span', '', 'Titre dans le carrousel'));
+        const inp = el('input');
+        inp.type = 'text';
+        inp.maxLength = 80;
+        inp.value = v.title || '';
+        inp.placeholder = j === 0 ? 'Aftermovie' : 'Teaser, Making-of…';
+        inp.addEventListener('input', () => { v.title = inp.value; });
+        lab.append(inp);
+        li.append(lab);
+      }
+
+      const cur = el('p', 'pfv__cur');
+      const describe = () => {
+        if (v.file) cur.textContent = `Nouveau fichier : ${v.file.name} · ${pfSize(v.file.size)}`;
+        else if (v.link) cur.textContent = `Lien : ${v.link}`;
+        else if (PF_LINK.test(v.src || '')) cur.textContent = `Lien : ${v.src}`;
+        else if (pfIsPath(v.src)) cur.textContent = `Sur le site : ${v.src.split('/').pop()}`;
+        else cur.textContent = 'Pas encore de vidéo.';
+      };
+      describe();
+      li.append(cur);
+
+      const drop = el('label', 'drop drop--sm');
+      const fin = el('input', 'drop__input');
+      fin.type = 'file';
+      fin.accept = 'video/mp4,.mp4';
+      drop.append(fin, el('span', 'drop__main', v.src || v.file ? 'Remplacer par un fichier MP4' : 'Glissez la vidéo MP4, ou cliquez'), el('span', 'drop__sub', '25 Mo au plus, comme aujourd\'hui'));
+      ['dragenter', 'dragover'].forEach((ev) => drop.addEventListener(ev, () => drop.classList.add('is-over')));
+      ['dragleave', 'drop'].forEach((ev) => drop.addEventListener(ev, () => drop.classList.remove('is-over')));
+      fin.addEventListener('change', () => {
+        const f = fin.files && fin.files[0];
+        if (!f) return;
+        if (!/\.mp4$/i.test(f.name) && f.type !== 'video/mp4') { errEl.textContent = 'Il faut un fichier MP4 (H.264).'; fin.value = ''; return; }
+        if (f.size > PF_MAX) { errEl.textContent = `Ce fichier fait ${pfSize(f.size)} : 25 Mo au plus. Plus lourd, mettez-le sur YouTube ou Vimeo et collez le lien.`; fin.value = ''; return; }
+        errEl.textContent = '';
+        v.file = f;
+        v.url = null;
+        v.link = '';
+        v.posterDirty = true;
+        describe();
+        if (j === 0) refreshCover(true);
+        if (mini) mini.set(playSrc(v));
+      });
+      li.append(drop);
+
+      const det = el('details', 'manual');
+      det.append(el('summary', '', 'ou un lien YouTube / Vimeo'));
+      const linkIn = el('input');
+      linkIn.type = 'url';
+      linkIn.placeholder = 'https://youtu.be/…';
+      linkIn.value = v.link || (PF_LINK.test(v.src || '') ? v.src : '');
+      if (linkIn.value) det.open = true;
+      linkIn.addEventListener('change', () => {
+        const val = linkIn.value.trim();
+        if (val && !PF_LINK.test(val)) { errEl.textContent = 'Seuls les liens YouTube et Vimeo sont acceptés.'; return; }
+        errEl.textContent = '';
+        v.link = val;
+        if (val) { v.file = null; v.url = null; }
+        describe();
+        if (j === 0) refreshCover(true);
+      });
+      const linkLab = el('label', 'field field--paper');
+      linkLab.append(el('span', '', 'Lien de la vidéo'), linkIn);
+      det.append(linkLab);
+      li.append(det);
+
+      // Carrousel : chaque vidéo a sa propre vignette
+      let mini = null;
+      if (multi) {
+        const box = el('div', 'pick pick--mini');
+        const stage = el('div', 'pick__stage');
+        const im = el('img');
+        im.alt = '';
+        const cv = el('canvas');
+        cv.width = 192;
+        cv.height = 108;
+        cv.hidden = true;
+        const em = el('span', 'pick__empty', 'Vignette prise dans la vidéo');
+        em.dataset.pickEmpty = '';
+        stage.append(im, cv, em);
+        const rg = el('input');
+        rg.type = 'range';
+        rg.min = '0';
+        rg.max = '1000';
+        rg.value = '300';
+        rg.setAttribute('aria-label', `Choisir l'image de la vidéo ${j + 1}`);
+        box.append(stage, rg, el('span', 'pick__hint', 'Image de cette vidéo dans le carrousel'));
+        li.append(box);
+        mini = pfPicker(box, 192, 108);
+        v.mini = mini;
+        const posterSrc = v.posterThumb || (pfIsPath(v.poster) ? `../${v.poster}` : '');
+        mini.set(playSrc(v), { keep: !!posterSrc && !v.file, imgSrc: posterSrc });
+      } else {
+        v.mini = null;
+      }
+      return li;
+    }
+
+    function renderVideos(firstChanged) {
+      ed.videos.forEach((v) => { if (v.mini) v.mini.destroy(); });
+      vidList.replaceChildren(...ed.videos.map(videoRow));
+      $('[data-pfe-addvid]').textContent = ed.videos.length > 1 ? '+ Ajouter une vidéo au carrousel' : '+ Ajouter une 2e vidéo (carrousel)';
+      if (firstChanged) refreshCover(true);
+    }
+
+    function openEditor(index) {
+      editing = index;
+      const p = index >= 0 ? draft[index] : null;
+      ed = p
+        ? { id: p.id, _key: p._key, title: p.title, category: p.category, year: p.year, cover: p.cover, preview: p.preview, _thumb: p._thumb,
+          videos: p.videos.map((v) => ({ title: v.title, src: v.src, poster: v.poster, posterThumb: v._thumb, file: null, link: '' })) }
+        : { _key: uid(), title: '', category: 'aftermovie', year: String(new Date().getFullYear()), cover: null, preview: null, videos: [{ title: '', src: null, poster: null, file: null, link: '' }] };
+      $('[data-pfe-title]').textContent = p ? `Modifier « ${p.title} »` : 'Nouveau projet';
+      nameIn.value = ed.title;
+      catIn.value = ed.category;
+      yearIn.value = ed.year;
+      ed.coverFile = null;
+      coverFileIn.value = '';
+      errEl.textContent = '';
+      upBox.hidden = true;
+      okBtn.disabled = false;
+      renderVideos(false);
+      refreshCover(false);
+      dlg.showModal();
+      if (!p) nameIn.focus();
+    }
+    $('[data-pfe-addvid]').addEventListener('click', () => {
+      if (ed.videos.length >= 20) return;
+      const wasSingle = ed.videos.length === 1;
+      ed.videos.push({ title: '', src: null, poster: null, file: null, link: '' });
+      if (wasSingle && !ed.videos[0].title) ed.videos[0].title = '';
+      renderVideos(false);
+    });
+    coverFileIn.addEventListener('change', () => {
+      const f = coverFileIn.files && coverFileIn.files[0];
+      ed.coverFile = f || null;
+      refreshCover(false);
+    });
+
+    function closeEditor() {
+      cover.destroy();
+      if (ed) ed.videos.forEach((v) => { if (v.mini) v.mini.destroy(); });
+      urls.splice(0).forEach((u) => URL.revokeObjectURL(u));
+    }
+    dlg.addEventListener('close', closeEditor);
+    dlg.addEventListener('cancel', (e) => { if (working) e.preventDefault(); });
+    $('[data-pfe-cancel]').addEventListener('click', (e) => { if (working) e.preventDefault(); });
+
+    const progress = (text, frac) => {
+      upBox.hidden = false;
+      upState.textContent = text;
+      upFill.style.width = `${Math.round(Math.max(0, Math.min(1, frac)) * 100)}%`;
+    };
+    const thumbOf = (canvas) => pfDraw(canvas, canvas.width, canvas.height, 320, 180).toDataURL('image/jpeg', 0.72);
+
+    okBtn.addEventListener('click', async (e) => {
+      e.preventDefault();
+      if (working) return;
+      errEl.textContent = '';
+      ed.title = nameIn.value.trim().replace(/\s+/g, ' ');
+      ed.category = catIn.value;
+      ed.year = yearIn.value.trim();
+      const multi = ed.videos.length > 1;
+      const bad = (m) => { errEl.textContent = m; };
+      if (!ed.title) return bad('Il faut un titre.');
+      if (!/^(19|20)\d{2}$/.test(ed.year)) return bad('L\'année doit s\'écrire sur 4 chiffres, ex. 2027.');
+      for (let j = 0; j < ed.videos.length; j += 1) {
+        const v = ed.videos[j];
+        if (!v.file && !v.link && !v.src) return bad(multi ? `Il manque la vidéo ${j + 1}.` : 'Il manque la vidéo.');
+        if (multi && !String(v.title || '').trim()) return bad(`Donnez un titre à la vidéo ${j + 1} : il s'affiche dans le carrousel.`);
+      }
+      const v0 = ed.videos[0];
+      const v0Link = v0.link || (!v0.file && PF_LINK.test(v0.src || '') ? v0.src : '');
+      // Nouvelle vignette (et nouvel aperçu) : projet sans vignette, image choisie, ou nouvelle première vidéo
+      const coverNeeded = !ed.cover || (!v0Link && (cover.dirty || !!v0.file)) || (!!v0Link && !!ed.coverFile);
+      if (v0Link && !ed.coverFile && !ed.cover) return bad('La première vidéo est un lien : choisissez une image pour la vignette.');
+      if (!v0Link && coverNeeded && !cover.playable) return bad('Pour fabriquer la vignette, choisissez de nouveau le fichier de la première vidéo.');
+
+      working = true;
+      okBtn.disabled = true;
+      dlg.classList.add('is-working');
+      try {
+        const out = { id: ed.id, _key: ed._key, title: ed.title, category: ed.category, year: ed.year, cover: ed.cover, preview: ed.preview, _thumb: ed._thumb, videos: [] };
+        // 1. Les vidéos
+        for (let j = 0; j < ed.videos.length; j += 1) {
+          const v = ed.videos[j];
+          const item = { title: multi ? String(v.title).trim() : '', src: v.src, poster: multi ? v.poster : null };
+          if (v.file) {
+            const r = await api.upload(v.file, 'video', multi ? `video-${j + 1}` : 'video', (f) => progress(`Envoi de ${multi ? `la vidéo ${j + 1}` : 'la vidéo'} (${pfSize(v.file.size)})… ${Math.round(f * 100)} %`, f));
+            item.src = { blob: r.blob };
+          } else if (v.link) {
+            item.src = v.link;
+          }
+          // Vignette de la vidéo dans le carrousel
+          const playable = !!playSrc(v);
+          if (multi && playable && (v.file || (v.mini && v.mini.dirty) || !v.poster)) {
+            progress(`Vignette de la vidéo ${j + 1}…`, 0.5);
+            const c = await v.mini.capture(960, 540);
+            const r = await api.upload(await pfJpeg(c), 'image', `poster-${j + 1}`, () => {});
+            item.poster = { blob: r.blob };
+            item._thumb = thumbOf(c);
+          } else if (multi && !playable) {
+            item.poster = v.poster && !v.link ? v.poster : null;
+          } else if (multi) {
+            item._thumb = v.posterThumb;
+          }
+          out.videos.push(item);
+        }
+        // 2. La vignette du projet et l'aperçu animé
+        if (coverNeeded) {
+          let c;
+          if (v0Link) {
+            progress('Préparation de la vignette…', 0.3);
+            c = await pfImageFile(ed.coverFile, 1280, 720);
+          } else {
+            progress('Prise de la vignette…', 0.3);
+            c = await cover.capture(1280, 720);
+          }
+          const r = await api.upload(await pfJpeg(c), 'image', 'cover', () => {});
+          out.cover = { blob: r.blob };
+          out._thumb = thumbOf(c);
+          out.preview = null;
+          if (!v0Link) {
+            const prev = await cover.preview((f) => progress(`Fabrication de l'aperçu animé (6 s)… ${Math.round(f * 100)} %`, f));
+            if (prev) {
+              const rp = await api.upload(prev, 'preview', 'preview', (f) => progress(`Envoi de l'aperçu… ${Math.round(f * 100)} %`, f));
+              out.preview = { blob: rp.blob };
+            } else {
+              toast('Ce navigateur ne sait pas fabriquer l\'aperçu animé : la vignette fixe sera utilisée (Chrome ou Safari le font).');
+            }
+          }
+        } else if (v0Link) {
+          out.preview = null;
+        }
+        if (editing >= 0) draft[editing] = out;
+        else draft.unshift(out);
+        saveDraft();
+        render();
+        working = false;
+        dlg.close('ok');
+        toast(editing >= 0 ? 'Projet modifié : pensez à publier.' : 'Projet ajouté en tête de liste : pensez à publier.', true);
+      } catch (err) {
+        errEl.textContent = fr(err);
+        upState.textContent = 'Interrompu.';
+      } finally {
+        working = false;
+        okBtn.disabled = false;
+        dlg.classList.remove('is-working');
+      }
+    });
+
+    await load();
+  }
+
+  /* ======================================================================
      DÉMARRAGE
      ====================================================================== */
   async function whoami(sb, session) {
@@ -1697,6 +2393,11 @@
   }
 
   async function boot() {
+    // Essai du portfolio sur l'ordinateur, sans compte ni envoi
+    if (params.has('portfolio') && params.has('mock') && /^(127\.0\.0\.1|localhost)$/.test(location.hostname)) {
+      startPortfolio(pfMock());
+      return;
+    }
     if (DEMO) {
       startReview(demoAdapter());
       return;
@@ -1726,6 +2427,7 @@
     }));
     const me = await whoami(sb, session);
     if (PID) startReview(liveAdapter(sb, PID, me));
+    else if (params.has('portfolio') && me.role === 'team') startPortfolio(pfLive(sb));
     else startHub(sb, me);
   }
 

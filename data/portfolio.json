@@ -1,0 +1,110 @@
+{
+  "_info": "Portfolio du site. Géré depuis bordzz.fr/espace/?portfolio : la liste de index.html est réécrite à chaque publication.",
+  "projects": [
+    {
+      "id": "les-ardentes",
+      "title": "Les Ardentes // Aftermovie",
+      "category": "aftermovie",
+      "year": "2026",
+      "cover": "assets/img/projects/les-ardentes.jpg",
+      "preview": "assets/video/projects/les-ardentes-preview.mp4",
+      "videos": [
+        {
+          "title": "",
+          "src": "assets/video/projects/les-ardentes.mp4",
+          "poster": null
+        }
+      ]
+    },
+    {
+      "id": "pagaille",
+      "title": "Pagaille // Aftermovie",
+      "category": "aftermovie",
+      "year": "2026",
+      "cover": "assets/img/projects/pagaille.jpg",
+      "preview": "assets/video/projects/pagaille-preview.mp4",
+      "videos": [
+        {
+          "title": "",
+          "src": "assets/video/projects/pagaille.mp4",
+          "poster": null
+        }
+      ]
+    },
+    {
+      "id": "so-la-lune",
+      "title": "So La Lune // Concert",
+      "category": "concert",
+      "year": "2026",
+      "cover": "assets/img/projects/so-la-lune.jpg",
+      "preview": "assets/video/projects/so-la-lune-preview.mp4",
+      "videos": [
+        {
+          "title": "",
+          "src": "assets/video/projects/so-la-lune.mp4",
+          "poster": null
+        }
+      ]
+    },
+    {
+      "id": "the-weeknd",
+      "title": "The Weeknd // Concert",
+      "category": "concert",
+      "year": "2026",
+      "cover": "assets/img/projects/the-weeknd.jpg",
+      "preview": "assets/video/projects/the-weeknd/preview.mp4",
+      "videos": [
+        {
+          "title": "Aftermovie",
+          "src": "assets/video/projects/the-weeknd/aftermovie.mp4",
+          "poster": "assets/img/projects/the-weeknd/aftermovie.jpg"
+        },
+        {
+          "title": "Plan 47",
+          "src": "assets/video/projects/the-weeknd/plan-47.mp4",
+          "poster": "assets/img/projects/the-weeknd/plan-47.jpg"
+        },
+        {
+          "title": "Accueil",
+          "src": "assets/video/projects/the-weeknd/accueil.mp4",
+          "poster": "assets/img/projects/the-weeknd/accueil.jpg"
+        },
+        {
+          "title": "Abel",
+          "src": "assets/video/projects/the-weeknd/abel.mp4",
+          "poster": "assets/img/projects/the-weeknd/abel.jpg"
+        },
+        {
+          "title": "Do You Love Me",
+          "src": "assets/video/projects/the-weeknd/do-you-love-me.mp4",
+          "poster": "assets/img/projects/the-weeknd/do-you-love-me.jpg"
+        },
+        {
+          "title": "Abel // Flamme",
+          "src": "assets/video/projects/the-weeknd/abel-flamme.mp4",
+          "poster": "assets/img/projects/the-weeknd/abel-flamme.jpg"
+        },
+        {
+          "title": "Carti câlin",
+          "src": "assets/video/projects/the-weeknd/carti-calin.mp4",
+          "poster": "assets/img/projects/the-weeknd/carti-calin.jpg"
+        }
+      ]
+    },
+    {
+      "id": "63kluf",
+      "title": "63KLUF // Concert",
+      "category": "concert",
+      "year": "2026",
+      "cover": "assets/img/projects/63kluf.jpg",
+      "preview": "assets/video/projects/63kluf/preview.mp4",
+      "videos": [
+        {
+          "title": "",
+          "src": "assets/video/projects/63kluf/63kluf.mp4",
+          "poster": null
+        }
+      ]
+    }
+  ]
+}

@@ -12,9 +12,9 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Martian+Mono:wdth,wght@75..112.5,100..800&display=swap">
-  <link rel="stylesheet" href="espace.css?v=10">
+  <link rel="stylesheet" href="espace.css?v=12">
   <script src="../js/config.js?v=2026-11-30" defer></script>
-  <script src="espace.js?v=16" defer></script>
+  <script src="espace.js?v=17" defer></script>
 </head>
 <body>
   <p class="toast" data-toast role="alert" hidden></p>
@@ -56,7 +56,7 @@
     <header class="top top--hub">
       <a class="top__logo" href="../" aria-label="BORDZZ"><span class="top__mark" aria-hidden="true"></span></a>
       <div class="top__title"><p class="top__client" data-hub-kicker>Espace client</p><h1 id="hub-title">Projets</h1></div>
-      <div class="me"><span data-me-email></span> <button class="link" type="button" data-logout>Se déconnecter</button></div>
+      <div class="me"><a class="link" href="?portfolio" data-pf-link hidden>Portfolio du site</a> <span data-me-email></span> <button class="link" type="button" data-logout>Se déconnecter</button></div>
     </header>
     <div class="hub__body">
       <ol class="projects" data-projects></ol>
@@ -79,6 +79,27 @@
   </section>
 
   <!-- ==================== Retours sur un montage ==================== -->
+  <!-- ==================== Portfolio du site (équipe) ==================== -->
+  <section class="hub pf" data-screen="portfolio" hidden aria-labelledby="pf-title">
+    <header class="top top--hub">
+      <a class="top__logo" href="../" aria-label="BORDZZ"><span class="top__mark" aria-hidden="true"></span></a>
+      <div class="top__title"><p class="top__client">Espace équipe</p><h1 id="pf-title">Portfolio du site</h1></div>
+      <div class="me"><a class="link" href="./">← Projets clients</a> <a class="link" href="../#projets" target="_blank" rel="noopener">Voir le site ↗</a> <button class="link" type="button" data-logout data-live-only>Se déconnecter</button></div>
+    </header>
+    <div class="hub__body">
+      <div class="pf__bar">
+        <p class="pf__state" data-pf-state>Chargement…</p>
+        <div class="pf__actions">
+          <button class="btn btn--ghost" type="button" data-pf-discard hidden>Annuler les changements</button>
+          <button class="btn btn--rec" type="button" data-pf-publish disabled>Publier sur le site</button>
+        </div>
+      </div>
+      <ol class="pf__list" data-pf-list></ol>
+      <button class="btn" type="button" data-pf-add>Ajouter un projet</button>
+      <p class="pf__note">Vos changements restent en brouillon dans ce navigateur jusqu'à « Publier sur le site » : le site est alors à jour en une minute environ. Vidéos en MP4, 25 Mo au plus. Plus lourde, mettez-la sur YouTube ou Vimeo et collez le lien.</p>
+    </div>
+  </section>
+
   <div class="screen" data-screen="review" hidden>
     <!-- Bandeau de démonstration (?demo) -->
     <div class="demo" data-demo hidden>
@@ -250,6 +271,45 @@
       <div class="confirm__actions">
         <button class="btn btn--ghost" value="cancel" data-version-cancel>Annuler</button>
         <button class="btn btn--rec" value="ok" data-version-ok>Mettre en ligne</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Portfolio : ajouter ou modifier un projet du site -->
+  <dialog class="confirm confirm--xl pfe" data-pfe aria-labelledby="pfe-title">
+    <form method="dialog" data-pfe-form novalidate>
+      <h2 id="pfe-title" data-pfe-title>Nouveau projet</h2>
+      <div class="pfe__grid">
+        <label class="field field--paper pfe__wide"><span>Titre <i>(ex. « Festival Pagaille // Aftermovie »)</i></span>
+          <input type="text" maxlength="120" autocomplete="off" data-pfe-name></label>
+        <label class="field field--paper"><span>Catégorie</span>
+          <select data-pfe-cat>
+            <option value="aftermovie">Aftermovie</option><option value="clip">Clip</option><option value="festival">Festival</option>
+            <option value="concert">Concert</option><option value="sport">Sport</option>
+          </select></label>
+        <label class="field field--paper"><span>Année</span>
+          <input type="text" inputmode="numeric" maxlength="4" autocomplete="off" data-pfe-year></label>
+      </div>
+
+      <h3 class="dlg__h">Vidéos</h3>
+      <p class="dlg__p">Une vidéo, ou plusieurs pour un carrousel&nbsp;: la première s'ouvre en premier.</p>
+      <ol class="pfv" data-pfe-videos></ol>
+      <button class="btn btn--ghost pfe__addvid" type="button" data-pfe-addvid>+ Ajouter une vidéo au carrousel</button>
+
+      <h3 class="dlg__h">Vignette et aperçu</h3>
+      <div class="pick" data-pfe-pick>
+        <div class="pick__stage"><img data-pick-img alt="" hidden><canvas width="480" height="270" hidden></canvas><span class="pick__empty" data-pick-empty>Ajoutez d'abord la vidéo.</span></div>
+        <input type="range" min="0" max="1000" value="300" step="1" data-pick-range aria-label="Choisir l'image de la vignette" disabled>
+        <p class="pick__hint" data-pick-hint>Faites glisser pour choisir l'image de la vignette&nbsp;: l'aperçu animé de 6 secondes démarre au même endroit.</p>
+        <label class="pick__file" data-pick-filewrap hidden><span>La vidéo est sur YouTube ou Vimeo&nbsp;: choisissez une image pour la vignette</span>
+          <input type="file" accept="image/jpeg,image/png,image/webp" data-pick-file></label>
+      </div>
+
+      <div class="up" data-pfe-up hidden><div class="up__bar"><i data-pfe-fill></i></div><p class="up__state" data-pfe-state></p></div>
+      <small class="confirm__err" data-pfe-err role="alert"></small>
+      <div class="confirm__actions">
+        <button class="btn btn--ghost" value="cancel" data-pfe-cancel>Annuler</button>
+        <button class="btn btn--rec" value="ok" data-pfe-ok>Enregistrer</button>
       </div>
     </form>
   </dialog>

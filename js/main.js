@@ -417,14 +417,14 @@
         if (list.dataset.view !== 'list') return;
         clearTimeout(bgTimer);
         const v = $('.project__media video', a);
-        if (v) {
-          const src = v.getAttribute('src');
-          if (bgVideo.getAttribute('src') !== src) {
-            bgVideo.poster = v.getAttribute('poster') || '';
-            bgVideo.src = src;
-          }
-          bgVideo.play().catch(() => {});
+        // Projet sans aperçu animé (vidéo sur YouTube ou Vimeo) : pas de fond animé
+        if (!v) { hidePreview(); return; }
+        const src = v.getAttribute('src');
+        if (bgVideo.getAttribute('src') !== src) {
+          bgVideo.poster = v.getAttribute('poster') || '';
+          bgVideo.src = src;
         }
+        bgVideo.play().catch(() => {});
         work.classList.add('has-bg');
       });
     });

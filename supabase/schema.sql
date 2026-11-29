@@ -980,6 +980,28 @@ revoke execute on function public.bunny_upload_start(uuid, text), public.bunny_v
 grant execute on function public.bunny_upload_start(uuid, text), public.bunny_video_status(text), public.bunny_upload_cancel(text) to authenticated;
 
 -- --------------------------------------------------------------------------
+-- Portfolio du site : dépôt temporaire des fichiers (vidéos, vignettes,
+-- aperçus) le temps que la fonction « portfolio » les envoie sur GitHub, puis
+-- les efface. Réservé à l'équipe. 25 Mo par fichier au plus.
+-- --------------------------------------------------------------------------
+do $$
+begin
+  insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+    values ('portfolio-inbox', 'portfolio-inbox', false, 26214400, array['video/mp4', 'image/jpeg'])
+    on conflict (id) do update set public = false, file_size_limit = excluded.file_size_limit, allowed_mime_types = excluded.allowed_mime_types;
+  execute 'drop policy if exists portfolio_inbox_insert on storage.objects';
+  execute 'create policy portfolio_inbox_insert on storage.objects for insert to authenticated with check (bucket_id = ''portfolio-inbox'' and public.is_team())';
+  execute 'drop policy if exists portfolio_inbox_select on storage.objects';
+  execute 'create policy portfolio_inbox_select on storage.objects for select to authenticated using (bucket_id = ''portfolio-inbox'' and public.is_team())';
+  execute 'drop policy if exists portfolio_inbox_update on storage.objects';
+  execute 'create policy portfolio_inbox_update on storage.objects for update to authenticated using (bucket_id = ''portfolio-inbox'' and public.is_team()) with check (bucket_id = ''portfolio-inbox'' and public.is_team())';
+  execute 'drop policy if exists portfolio_inbox_delete on storage.objects';
+  execute 'create policy portfolio_inbox_delete on storage.objects for delete to authenticated using (bucket_id = ''portfolio-inbox'' and public.is_team())';
+exception when others then
+  raise notice 'Stockage du portfolio non créé (%) : l''ajout de projets au portfolio ne marchera pas.', sqlerrm;
+end $$;
+
+-- --------------------------------------------------------------------------
 -- Rester éveillé : sur le plan gratuit, Supabase met en pause un projet sans
 -- activité pendant 7 jours. Une petite écriture par jour l'en empêche :
 --   - une tâche planifiée dans la base (pg_cron), chaque jour à 5h17 (UTC) ;
