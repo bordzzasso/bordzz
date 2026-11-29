@@ -2,6 +2,26 @@
   "_info": "Portfolio du site. Géré depuis bordzz.fr/espace/?portfolio : la liste de index.html est réécrite à chaque publication.",
   "projects": [
     {
+      "id": "test",
+      "title": "Test",
+      "category": "concert",
+      "year": "2026",
+      "cover": "assets/img/projects/test.jpg",
+      "preview": "assets/video/projects/test/preview.mp4",
+      "videos": [
+        {
+          "title": "AfterMovie",
+          "src": "assets/video/projects/test/aftermovie.mp4",
+          "poster": "assets/img/projects/test/aftermovie.jpg"
+        },
+        {
+          "title": "Carrousel1",
+          "src": "assets/video/projects/test/carrousel1.mp4",
+          "poster": "assets/img/projects/test/carrousel1.jpg"
+        }
+      ]
+    },
+    {
       "id": "les-ardentes",
       "title": "Les Ardentes // Aftermovie",
       "category": "aftermovie",
