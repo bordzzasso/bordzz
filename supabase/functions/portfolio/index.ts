@@ -1,3 +1,4 @@
+// @ts-nocheck  (code écrit en JavaScript simple : Deno ne doit pas exiger de types stricts)
 // ==========================================================================
 // BORDZZ — fonction « portfolio » (Supabase Edge Function)
 //

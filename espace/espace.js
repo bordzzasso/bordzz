@@ -1697,6 +1697,16 @@
   const pfWait = (ms) => new Promise((r) => setTimeout(r, ms));
   const pfSize = (b) => (b >= 1e9 ? `${(b / 1073741824).toFixed(1)} Go` : `${(b / 1048576).toFixed(b >= 1e8 ? 0 : 1)} Mo`).replace('.', ',');
   const pfIsPath = (s) => typeof s === 'string' && s.startsWith('assets/');
+  // Juste après une publication, GitHub Pages met environ une minute à servir les nouveaux fichiers :
+  // en attendant, on les prend directement dans le dépôt GitHub (public), où ils existent déjà
+  const PF_RAW = 'https://raw.githubusercontent.com/bordzzasso/bordzz/main/';
+  const pfRaw = (url) => { const m = String(url || '').match(/\/(assets\/[^?#]+)/); return m ? PF_RAW + m[1] : null; };
+  function pfImgFallback(img) {
+    img.addEventListener('error', () => {
+      const raw = pfRaw(img.src);
+      if (raw && !img.src.startsWith(PF_RAW)) img.src = raw;
+    });
+  }
 
   // Accès au serveur : en ligne (Supabase + fonction « portfolio »)
   function pfLive(sb) {
@@ -1758,6 +1768,8 @@
     return {
       async list() {
         if (window.__pfLive) return JSON.parse(JSON.stringify(window.__pfLive));
+        const kept = localStorage.getItem('bz-pf-mock-live');
+        if (kept) return JSON.parse(kept);
         const j = await (await fetch('../data/portfolio.json', { cache: 'no-store' })).json();
         return { base: 'essai-0', projects: j.projects };
       },
@@ -1775,15 +1787,22 @@
   }
 
   /* Vignettes et aperçus fabriqués dans le navigateur */
-  function pfLoadVideo(src) {
+  function pfLoadVideo(src, retry = true) {
     return new Promise((resolve, reject) => {
       const v = document.createElement('video');
       v.muted = true;
       v.playsInline = true;
       v.preload = 'auto';
+      const raw = !String(src).startsWith(PF_RAW) ? null : src;
+      if (raw) v.crossOrigin = 'anonymous';
       v.style.cssText = 'position:fixed;left:-10000px;top:0;width:320px;height:180px;opacity:0;pointer-events:none';
       v.addEventListener('loadeddata', () => resolve(v), { once: true });
-      v.addEventListener('error', () => { v.remove(); reject(new Error('Cette vidéo ne se lit pas dans le navigateur : exportez-la en MP4 (H.264).')); }, { once: true });
+      v.addEventListener('error', () => {
+        v.remove();
+        const alt = retry && String(src).startsWith('../assets/') ? pfRaw(src) : null;
+        if (alt) pfLoadVideo(alt, false).then(resolve, reject);
+        else reject(new Error('Cette vidéo ne se lit pas dans le navigateur : exportez-la en MP4 (H.264).'));
+      }, { once: true });
       v.src = src;
       document.body.append(v);
     });
@@ -1873,6 +1892,7 @@
     const canvas = $('canvas', root);
     const range = $('input[type="range"]', root);
     const img = $('img', root);
+    if (img) pfImgFallback(img);
     const empty = $('[data-pick-empty]', root);
     let v = null;
     let src = null;
@@ -1956,7 +1976,7 @@
       } catch (e) { toast('Le brouillon n\'a pas pu être gardé dans ce navigateur : publiez avant de fermer la page.'); }
     }
 
-    async function load(note) {
+    async function load(note, thumbs) {
       stateEl.textContent = 'Chargement du portfolio…';
       pubBtn.disabled = true;
       try {
@@ -1975,6 +1995,16 @@
       } else if (saved) {
         localStorage.removeItem(PF_DRAFT);
         toast('Le portfolio a changé depuis votre brouillon : le brouillon a été mis de côté.');
+      }
+      // Miniatures fabriquées avant la publication (la liste garde le même ordre)
+      if (thumbs) {
+        draft.forEach((p, i) => {
+          const t = thumbs[i];
+          if (!t || t.title !== p.title) return;
+          if (t.cover) p._thumb = t.cover;
+          p.videos.forEach((v, j) => { if (t.videos[j]) v._thumb = t.videos[j]; });
+        });
+        live.projects = JSON.parse(JSON.stringify(draft));
       }
       render();
       if (note) { stateEl.textContent = note; }
@@ -1998,6 +2028,7 @@
       const img = el('img', 'pfr__img');
       img.alt = '';
       img.loading = 'lazy';
+      pfImgFallback(img);
       img.src = p._thumb || (pfIsPath(p.cover) ? `../${p.cover}` : '');
       const t = el('span', 'pfr__t');
       t.append(el('b', '', p.title), el('small', '', `${PF_CATS[p.category] || p.category} · ${p.year}${p.videos.length > 1 ? ` · carrousel de ${p.videos.length} vidéos` : ''}${p.preview ? '' : ' · sans aperçu animé'}`));
@@ -2034,10 +2065,11 @@
       pubBtn.disabled = true;
       pubBtn.textContent = 'Publication…';
       try {
+        const thumbs = draft.map((p) => ({ title: p.title, cover: p._thumb, videos: p.videos.map((v) => v._thumb) }));
         const r = await api.save(live.base, draft.map(strip));
         localStorage.removeItem(PF_DRAFT);
         toast(r.commit ? 'Publié : le site est à jour dans une minute environ.' : 'Rien à publier.', true);
-        await load(r.commit ? 'Publié · le site est à jour dans une minute environ (rechargez la page d\'accueil).' : '');
+        await load(r.commit ? 'Publié · le site est à jour dans une minute environ (rechargez la page d\'accueil).' : '', thumbs);
       } catch (e) {
         toast(fr(e));
         pubBtn.disabled = false;
