@@ -1,0 +1,27 @@
+# Garde la base de l'espace client éveillée.
+# Sur le plan gratuit, Supabase met un projet en pause après 7 jours sans
+# activité. Chaque jour, cette tâche fait une toute petite écriture (ping).
+# La base a aussi sa propre tâche quotidienne (pg_cron) : celle-ci est le secours.
+# On peut la lancer à la main : onglet Actions → « Supabase : rester éveillé » → Run workflow.
+name: "Supabase : rester éveillé"
+
+on:
+  schedule:
+    - cron: "41 6 * * *" # tous les jours vers 7 h 40 (heure de Paris en hiver)
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Petite écriture dans la base
+        run: |
+          curl --fail --silent --show-error --retry 3 --retry-delay 30 \
+            -X POST "https://ganvxtfuahzgnhnnxzxe.supabase.co/rest/v1/rpc/ping" \
+            -H "apikey: sb_publishable_UoXdh83BVdcrNAyElKsNZg_bumTt2WS" \
+            -H "Content-Type: application/json" \
+            -d '{"p_source":"github"}'
+          echo

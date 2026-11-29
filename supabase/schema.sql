@@ -41,6 +41,9 @@ create table if not exists public.projects (
   approved_by_name text,
   created_at timestamptz not null default now()
 );
+-- Livraison : le lien des fichiers finaux, collé par l'équipe après la validation
+alter table public.projects add column if not exists delivery_url text;
+alter table public.projects add column if not exists delivered_at timestamptz;
 
 -- Les personnes du client invitées sur un projet
 create table if not exists public.project_members (
@@ -210,7 +213,8 @@ drop policy if exists team_read on public.team;
 create policy team_read on public.team for select to authenticated using (public.is_team());
 
 -- Les projets : le code (code_hash) n'est jamais lisible
-grant select (id, title, client_name, rounds_allowed, approved_version, approved_at, approved_by_email, approved_by_name, created_at)
+grant select (id, title, client_name, rounds_allowed, approved_version, approved_at, approved_by_email, approved_by_name, created_at,
+  delivery_url, delivered_at)
   on public.projects to authenticated;
 grant update (title, client_name, rounds_allowed) on public.projects to authenticated;
 grant delete on public.projects to authenticated;
@@ -425,7 +429,8 @@ begin
   perform 1 from public.projects where id = p for update;
   n := public.latest_version(p) + 1;
   insert into public.versions (project_id, n, note, video) values (p, n, coalesce(trim(p_note), ''), trim(p_video));
-  update public.projects set approved_version = null, approved_at = null, approved_by_email = null, approved_by_name = null where id = p;
+  update public.projects set approved_version = null, approved_at = null, approved_by_email = null, approved_by_name = null,
+    delivery_url = null, delivered_at = null where id = p;
   perform public._notify('version', p, jsonb_build_object('n', n, 'note', coalesce(trim(p_note), '')));
   return n;
 end $$;
@@ -450,7 +455,25 @@ create or replace function public.cancel_approval(p uuid) returns void
 language plpgsql security definer set search_path = public as $$
 begin
   if not public.is_team() then raise exception 'Réservé à l''équipe BORDZZ.'; end if;
-  update public.projects set approved_version = null, approved_at = null, approved_by_email = null, approved_by_name = null where id = p;
+  update public.projects set approved_version = null, approved_at = null, approved_by_email = null, approved_by_name = null,
+    delivery_url = null, delivered_at = null where id = p;
+end $$;
+
+-- L'équipe livre : le lien des fichiers finaux (WeTransfer, Drive…), envoyé par mail au client
+create or replace function public.set_delivery(p uuid, p_url text) returns void
+language plpgsql security definer set search_path = public as $$
+declare
+  u text := trim(coalesce(p_url, ''));
+begin
+  if not public.is_team() then raise exception 'Réservé à l''équipe BORDZZ.'; end if;
+  if u !~* '^https?://[^\s<>"]+$' or length(u) > 2000 then
+    raise exception 'Collez le lien complet, qui commence par https://';
+  end if;
+  if not exists (select 1 from public.projects where id = p and approved_version is not null) then
+    raise exception 'Le client doit d''abord valider une version.';
+  end if;
+  update public.projects set delivery_url = u, delivered_at = now() where id = p;
+  perform public._notify('delivery', p, jsonb_build_object('url', u));
 end $$;
 
 -- Qui peut appeler quoi
@@ -459,11 +482,13 @@ revoke execute on function public.sign_comment() from public, anon, authenticate
 revoke execute on function public.sign_reply() from public, anon, authenticated;
 revoke execute on function public.send_round(uuid, text), public.approve_version(uuid, text),
   public.create_project(text, text, int, text, jsonb), public.set_project_code(uuid, text),
-  public.add_version(uuid, text, text), public.cancel_round(uuid, int), public.cancel_approval(uuid)
+  public.add_version(uuid, text, text), public.cancel_round(uuid, int), public.cancel_approval(uuid),
+  public.set_delivery(uuid, text)
   from public, anon;
 grant execute on function public.send_round(uuid, text), public.approve_version(uuid, text),
   public.create_project(text, text, int, text, jsonb), public.set_project_code(uuid, text),
   public.add_version(uuid, text, text), public.cancel_round(uuid, int), public.cancel_approval(uuid),
+  public.set_delivery(uuid, text),
   public.is_team(), public.is_member(uuid), public.client_can_comment(uuid), public.rounds_used(uuid), public.latest_version(uuid)
   to authenticated;
 
@@ -474,15 +499,16 @@ grant execute on function public.send_round(uuid, text), public.approve_version(
 --   - nouvelle version            → les personnes du client
 --   - invitation (ajout d'une personne alors qu'une version est en ligne)
 --                                 → cette personne
---   - retours envoyés             → l'équipe, + accusé de réception à toutes
+--   - retours envoyés             → la boîte de l'équipe (team_inbox), + accusé de réception à toutes
 --                                   les personnes du client
---   - version validée             → l'équipe, + accusé de réception au client
+--   - version validée             → la boîte de l'équipe (team_inbox), + accusé de réception au client
+--   - livraison (lien des fichiers finaux) → les personnes du client
 -- Les accusés de réception vont à TOUTES les personnes du client : si
 -- quelqu'un agit à leur place, elles le voient tout de suite.
 --
 -- Le code du projet n'est jamais envoyé par mail.
 -- Un mail qui échoue ne bloque jamais l'action : l'erreur est notée dans
--- mail_log, et l'équipe la voit dans « Réglages du projet ».
+-- mail_log, et l'équipe la voit dans « Réglages du projet », où elle peut le renvoyer.
 --
 -- La clé Resend est rangée dans le coffre de Supabase (Vault), jamais ici :
 --   select vault.create_secret('re_…', 'resend_api_key');
@@ -490,7 +516,8 @@ grant execute on function public.send_round(uuid, text), public.approve_version(
 
 create extension if not exists pg_net with schema extensions;
 
--- Un membre de l'équipe peut ne plus recevoir les mails : update public.team set notify = false where email = '…';
+-- Si team_inbox est vide (null) dans _mail_conf, les mails d'équipe partent à chaque membre de la table team,
+-- sauf ceux qui ont notify = false : update public.team set notify = false where email = '…';
 alter table public.team add column if not exists notify boolean not null default true;
 
 create table if not exists public.mail_log (
@@ -504,6 +531,8 @@ create table if not exists public.mail_log (
   error text
 );
 create index if not exists mail_log_project on public.mail_log (project_id, at desc);
+-- Le mail tel qu'il a été préparé (pour le bouton « Renvoyer »)
+alter table public.mail_log add column if not exists payload jsonb;
 alter table public.mail_log enable row level security;
 revoke all on public.mail_log from anon, authenticated;
 
@@ -513,6 +542,8 @@ language sql immutable as $$
   select jsonb_build_object(
     'from', 'BORDZZ <espace@bordzz.fr>',
     'reply_to', 'bordzz.asso@gmail.com',
+    -- Boîte qui reçoit les mails d'équipe (retours reçus, validation). null : chaque membre de l'équipe
+    'team_inbox', 'bordzz.asso@gmail.com',
     'url', 'https://bordzz.fr/espace/',
     'logo', 'https://bordzz.fr/assets/logo/bordzz-mail.png'
   )
@@ -620,8 +651,8 @@ begin
   if jsonb_array_length(batch) = 0 then return; end if;
   select decrypted_secret into k from vault.decrypted_secrets where name = 'resend_api_key' limit 1;
   if k is null then
-    insert into public.mail_log (kind, project_id, recipients, subject, error)
-      values (p_kind, p, rcpt, p_subject, 'Pas envoyé : la clé Resend n''est pas dans le coffre (resend_api_key).');
+    insert into public.mail_log (kind, project_id, recipients, subject, error, payload)
+      values (p_kind, p, rcpt, p_subject, 'Pas envoyé : la clé Resend n''est pas dans le coffre (resend_api_key).', batch);
     return;
   end if;
   rid := net.http_post(
@@ -630,7 +661,7 @@ begin
     headers := jsonb_build_object('Authorization', 'Bearer ' || k, 'Content-Type', 'application/json'),
     timeout_milliseconds := 10000
   );
-  insert into public.mail_log (kind, project_id, recipients, subject, request_id) values (p_kind, p, rcpt, p_subject, rid);
+  insert into public.mail_log (kind, project_id, recipients, subject, request_id, payload) values (p_kind, p, rcpt, p_subject, rid, batch);
 end $$;
 
 -- Écrit et envoie les mails d'un événement. Ne fait jamais échouer l'action qui l'appelle.
@@ -650,7 +681,7 @@ declare
   howto text := public._p('Pour vous connecter, entrez simplement votre adresse email sur la page de l''espace&nbsp;: vous recevez un lien et un code. '
     || 'Pour envoyer vos retours ou valider une version, on vous demande le code du projet que l''équipe vous a transmis.');
   foot_client text := 'BORDZZ &middot; bordzz.fr<br>Vous recevez ce mail parce que vous êtes invité sur un projet de l''espace client BORDZZ. Une question&nbsp;? Répondez simplement à ce mail.';
-  foot_team text := 'BORDZZ &middot; espace client<br>Mail envoyé à l''équipe. Pour ne plus le recevoir&nbsp;: <i>update team set notify = false</i>.';
+  foot_team text := 'BORDZZ &middot; espace client<br>Notification envoyée à la boîte de l''équipe.';
   alert text := public._alert('<b>Ce n''était ni vous ni quelqu''un de votre équipe&nbsp;?</b> Répondez tout de suite à ce mail&nbsp;: on annule l''action et on change le code du projet.');
   n int;
   v int;
@@ -667,6 +698,9 @@ begin
     from public.project_members m where m.project_id = p;
   select coalesce(jsonb_agg(jsonb_build_object('email', tm.email, 'name', tm.name)), '[]'::jsonb) into crew
     from public.team tm where tm.notify;
+  if nullif(c ->> 'team_inbox', '') is not null then
+    crew := jsonb_build_array(jsonb_build_object('email', c ->> 'team_inbox', 'name', 'BORDZZ'));
+  end if;
 
   if p_kind = 'version' then
     n := (d ->> 'n')::int;
@@ -724,15 +758,25 @@ begin
       '« ' || pr.title || ' » : V' || v || ' validée',
       'Validation', t,
       public._p(who || ' (' || who_mail || ') a validé la V' || v || ' de ' || t || ' (' || public._esc(pr.client_name) || '), le ' || public._fr_date(now()) || '.')
-        || public._p('Il reste à livrer les fichiers finaux.'),
+        || public._p('Il reste à livrer&nbsp;: collez le lien des fichiers finaux dans le projet, le client le reçoit par mail.'),
       'Ouvrir le projet', link, foot_team);
     perform public._send_mails('approve_receipt', p, members,
       'Validation de « ' || pr.title || ' » enregistrée',
       'Accusé de réception', t,
       public._p('Bonjour[[prenom]],')
-        || public._p('[[acteur]] validé la V' || v || ' de ' || t || ', le ' || public._fr_date(now()) || '. Merci&nbsp;! L''équipe vous envoie les fichiers finaux.')
+        || public._p('[[acteur]] validé la V' || v || ' de ' || t || ', le ' || public._fr_date(now()) || '. Merci&nbsp;! L''équipe prépare vos fichiers finaux&nbsp;: vous recevrez un mail avec le lien de téléchargement.')
         || alert,
       'Ouvrir l''espace', link, foot_client, public.me(), public.my_name(p));
+
+  elsif p_kind = 'delivery' then
+    perform public._send_mails('delivery', p, members,
+      'Vos fichiers finaux de « ' || pr.title || ' » sont prêts',
+      'Livraison', t,
+      public._p('Bonjour[[prenom]],')
+        || public._p('Les fichiers finaux de ' || t || ' (V' || pr.approved_version || ' validée) sont prêts. '
+           || 'Téléchargez-les avec le bouton ci-dessous et enregistrez-les chez vous&nbsp;: selon le service utilisé, le lien peut expirer au bout de quelques jours.')
+        || public._p('Le lien reste aussi disponible dans votre espace BORDZZ. Merci pour votre confiance&nbsp;!'),
+      'Télécharger les fichiers', d ->> 'url', foot_client);
   end if;
 exception when others then
   begin
@@ -755,13 +799,14 @@ drop trigger if exists member_invited on public.project_members;
 create trigger member_invited after insert on public.project_members for each row execute function public.member_invited();
 
 -- L'équipe consulte les derniers mails d'un projet et s'ils sont bien partis
+drop function if exists public.mail_log_recent(uuid);
 create or replace function public.mail_log_recent(p uuid default null)
-returns table (sent_at timestamptz, kind text, recipients text[], subject text, status text)
+returns table (id bigint, sent_at timestamptz, kind text, recipients text[], subject text, status text, can_resend boolean)
 language plpgsql stable security definer set search_path = public, extensions as $$
 begin
   if not public.is_team() then return; end if;
   return query
-    select l.at, l.kind, l.recipients, l.subject,
+    select l.id, l.at, l.kind, l.recipients, l.subject,
       case
         when l.error is not null then l.error
         when r.id is null and l.at > now() - interval '2 minutes' then 'en cours'
@@ -769,7 +814,8 @@ begin
         when r.status_code between 200 and 299 then 'envoyé'
         when r.status_code is not null then 'refusé par Resend (' || r.status_code || ') ' || left(coalesce(r.content, ''), 300)
         else 'échec : ' || coalesce(r.error_msg, 'inconnu')
-      end
+      end,
+      l.payload is not null
     from public.mail_log l
     left join net._http_response r on r.id = l.request_id
     where p is null or l.project_id = p
@@ -777,13 +823,39 @@ begin
     limit 40;
 end $$;
 
+-- L'équipe renvoie un mail (raté, ou que le client n'a pas retrouvé)
+create or replace function public.resend_mail(p_id bigint) returns jsonb
+language plpgsql security definer set search_path = public, extensions as $$
+declare
+  l public.mail_log%rowtype;
+  k text;
+  rid bigint;
+  nid bigint;
+begin
+  if not public.is_team() then raise exception 'Réservé à l''équipe BORDZZ.'; end if;
+  select * into l from public.mail_log where mail_log.id = p_id;
+  if not found or l.payload is null then raise exception 'Ce mail ne peut pas être renvoyé.'; end if;
+  select decrypted_secret into k from vault.decrypted_secrets where name = 'resend_api_key' limit 1;
+  if k is null then raise exception 'La clé Resend n''est pas dans le coffre (resend_api_key).'; end if;
+  rid := net.http_post(
+    url := 'https://api.resend.com/emails/batch',
+    body := l.payload,
+    headers := jsonb_build_object('Authorization', 'Bearer ' || k, 'Content-Type', 'application/json'),
+    timeout_milliseconds := 10000
+  );
+  insert into public.mail_log (kind, project_id, recipients, subject, request_id, payload)
+    values (l.kind, l.project_id, l.recipients, l.subject, rid, l.payload)
+    returning mail_log.id into nid;
+  return jsonb_build_object('ok', true, 'id', nid);
+end $$;
+
 revoke execute on function public._mail_conf(), public._mail_ok(text), public._esc(text), public._nth(int), public._fr_date(timestamptz),
   public._p(text), public._alert(text), public._mail_text(text), public._mail_html(text, text, text, text, text, text, text),
   public._send_mails(text, uuid, jsonb, text, text, text, text, text, text, text, text, text), public._notify(text, uuid, jsonb),
   public.member_invited()
   from public, anon, authenticated;
-revoke execute on function public.mail_log_recent(uuid) from public, anon;
-grant execute on function public.mail_log_recent(uuid) to authenticated;
+revoke execute on function public.mail_log_recent(uuid), public.resend_mail(bigint) from public, anon;
+grant execute on function public.mail_log_recent(uuid), public.resend_mail(bigint) to authenticated;
 
 -- --------------------------------------------------------------------------
 -- Comptes : seules l'équipe et les personnes invitées sur un projet peuvent
@@ -806,6 +878,48 @@ end $$;
 grant usage on schema public to supabase_auth_admin;
 grant execute on function public.hook_before_user_created(jsonb) to supabase_auth_admin;
 revoke execute on function public.hook_before_user_created(jsonb) from public, anon, authenticated;
+
+-- --------------------------------------------------------------------------
+-- Rester éveillé : sur le plan gratuit, Supabase met en pause un projet sans
+-- activité pendant 7 jours. Une petite écriture par jour l'en empêche :
+--   - une tâche planifiée dans la base (pg_cron), chaque jour à 5h17 (UTC) ;
+--   - et, en secours, une tâche GitHub (.github/workflows/supabase-veille.yml)
+--     qui appelle ping() chaque jour.
+-- --------------------------------------------------------------------------
+create table if not exists public.heartbeat (
+  id int primary key default 1 check (id = 1),
+  at timestamptz not null default now(),
+  source text not null default ''
+);
+alter table public.heartbeat enable row level security;
+revoke all on public.heartbeat from anon, authenticated;
+
+create or replace function public.ping(p_source text default 'web') returns timestamptz
+language sql security definer set search_path = public as $$
+  insert into public.heartbeat (id, at, source) values (1, now(), left(coalesce(p_source, ''), 40))
+  on conflict (id) do update set at = now(), source = excluded.source
+  returning at
+$$;
+revoke execute on function public.ping(text) from public;
+grant execute on function public.ping(text) to anon, authenticated;
+
+do $$
+begin
+  begin
+    create extension if not exists pg_cron with schema pg_catalog;
+  exception when others then
+    begin
+      create extension if not exists pg_cron;
+    exception when others then
+      raise notice 'pg_cron indisponible (%), la tâche GitHub suffit.', sqlerrm;
+    end;
+  end;
+  begin
+    perform cron.schedule('bordzz-veille', '17 5 * * *', $job$select public.ping('pg_cron')$job$);
+  exception when others then
+    raise notice 'Tâche pg_cron non créée (%), la tâche GitHub suffit.', sqlerrm;
+  end;
+end $$;
 
 -- --------------------------------------------------------------------------
 -- Temps réel : l'écran se met à jour quand l'autre côté agit

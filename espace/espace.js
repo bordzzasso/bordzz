@@ -122,6 +122,7 @@
       roundsAllowed: 3,
       code: '4821',
       approved: null,
+      delivery: null,
       versions: [
         { n: 1, video: SRC, note: 'Premier montage', at: '2026-11-20T18:00:00' },
         { n: 2, video: SRC, note: 'Corrections du premier tour', at: '2026-11-26T11:00:00' },
@@ -174,6 +175,7 @@
           client: D.client,
           roundsAllowed: D.roundsAllowed,
           approved: D.approved,
+          delivery: D.approved ? D.delivery || null : null,
           versions: D.versions.map((v) => ({ n: v.n, note: v.note, at: v.at, ...resolveVideo(v.video) })),
           rounds: D.rounds.slice(),
           comments: JSON.parse(JSON.stringify(D.comments.filter((c) => role === 'client' || c.state === 'sent'))),
@@ -231,6 +233,7 @@
         const l = D.versions[D.versions.length - 1];
         D.versions.push({ n: l.n + 1, video: video || l.video, note: note || `Corrections du ${nth(Math.max(1, used()))} tour`, at: now() });
         D.approved = null;
+        D.delivery = null;
         save();
       },
       async setContract(n) { D.roundsAllowed = n; save(); },
@@ -239,9 +242,15 @@
         D.rounds = D.rounds.filter((r) => r.n !== n);
         save();
       },
-      async cancelApproval() { D.approved = null; save(); },
+      async cancelApproval() { D.approved = null; D.delivery = null; save(); },
+      async setDelivery(url) {
+        if (!D.approved) throw new Error('Le client doit d\'abord valider une version.');
+        D.delivery = { url, at: now() };
+        save();
+      },
       subscribe() {},
       async mailLog() { return []; },
+      async resendMail() {},
     };
   }
 
@@ -255,7 +264,7 @@
       me,
       async load() {
         const [p, vers, rnds, cmts, reps, mems] = await Promise.all([
-          sb.from('projects').select('id,title,client_name,rounds_allowed,approved_version,approved_at,approved_by_email,approved_by_name').eq('id', pid).maybeSingle(),
+          sb.from('projects').select('id,title,client_name,rounds_allowed,approved_version,approved_at,approved_by_email,approved_by_name,delivery_url,delivered_at').eq('id', pid).maybeSingle(),
           sb.from('versions').select('n,note,video,created_at').eq('project_id', pid).order('n'),
           sb.from('rounds').select('n,version_n,sent_at,sent_by_email,sent_by_name').eq('project_id', pid).is('cancelled_at', null).order('n'),
           sb.from('comments').select('id,version_n,t,body,ink,role,state,round_n,resolved,author_email,author_name,created_at').eq('project_id', pid),
@@ -275,6 +284,7 @@
           client: proj.client_name,
           roundsAllowed: proj.rounds_allowed,
           approved: proj.approved_version ? { v: proj.approved_version, at: proj.approved_at, by: { name: proj.approved_by_name, email: proj.approved_by_email } } : null,
+          delivery: proj.delivery_url ? { url: proj.delivery_url, at: proj.delivered_at } : null,
           versions: must(vers).map((v) => ({ n: v.n, note: v.note, at: v.created_at, ...resolveVideo(v.video) })),
           rounds: must(rnds).map((r) => ({ n: r.n, v: r.version_n, at: r.sent_at, by: { name: r.sent_by_name, email: r.sent_by_email } })),
           comments: must(cmts).map((c) => ({
@@ -306,6 +316,8 @@
       async setCode(code) { must(await sb.rpc('set_project_code', { p: pid, p_code: code })); },
       async deleteProject() { must(await sb.from('projects').delete().eq('id', pid)); },
       async mailLog() { return must(await sb.rpc('mail_log_recent', { p: pid })) || []; },
+      async resendMail(id) { return must(await sb.rpc('resend_mail', { p_id: id })); },
+      async setDelivery(url) { must(await sb.rpc('set_delivery', { p: pid, p_url: url })); },
       subscribe(onChange) {
         const ch = sb.channel(`projet-${pid}`);
         ['comments', 'replies', 'rounds', 'versions'].forEach((table) => {
@@ -939,7 +951,7 @@
     // Les derniers mails du projet, et s'ils sont bien partis
     const MAIL_KIND = {
       version: 'Nouvelle version', invite: 'Invitation', round: 'Retours reçus (équipe)', round_receipt: 'Accusé de retours (client)',
-      approve: 'Validation (équipe)', approve_receipt: 'Accusé de validation (client)',
+      approve: 'Validation (équipe)', approve_receipt: 'Accusé de validation (client)', delivery: 'Livraison (client)',
     };
     async function renderMailLog() {
       const ul = $('[data-mail-log]');
@@ -952,6 +964,24 @@
         const li = el('li', 'mlog__row');
         const good = /^(envoyé|parti|en cours)$/.test(m.status);
         const st = el('span', `mlog__st${good ? '' : ' is-bad'}`, good ? m.status : '⚠ ' + m.status);
+        if (m.can_resend && m.status !== 'en cours') {
+          const re = el('button', 'link mlog__re', 'Renvoyer');
+          re.type = 'button';
+          re.addEventListener('click', async () => {
+            const to = (m.recipients || []).join(', ');
+            if (good && !window.confirm(`Ce mail est déjà parti. Le renvoyer à ${to} ?`)) return;
+            re.disabled = true;
+            try {
+              await api.resendMail(m.id);
+              toast(`Mail renvoyé à ${to}.`, true);
+              setTimeout(renderMailLog, 2500);
+            } catch (e) {
+              toast(fr(e));
+              re.disabled = false;
+            }
+          });
+          st.append(' ', re);
+        }
         const d = new Date(m.sent_at);
         li.append(
           el('span', 'mlog__at', `${d.toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' })} ${d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}`),
@@ -1059,12 +1089,13 @@
       } else if (role() === 'team') {
         const open = ofVersion(curV).filter((c) => c.role === 'client' && c.state === 'sent' && !c.resolved).length;
         const r = roundOn(l.n);
-        if (S.approved) { text = `V${S.approved.v} validée par le client le ${day(S.approved.at)} : à livrer`; tone = 'ok'; }
+        if (S.approved && S.delivery) { text = `V${S.approved.v} validée et livrée le ${day(S.delivery.at)}`; tone = 'ok'; }
+        else if (S.approved) { text = `V${S.approved.v} validée par le client le ${day(S.approved.at)} · à livrer : collez le lien des fichiers finaux à droite`; tone = 'wait'; }
         else if (r) { text = `Retours du ${nth(r.n)} tour reçus le ${day(r.at)} · ${open ? `${plural(open, 'commentaire', 'commentaires')} à traiter, puis mettez la V${l.n + 1} en ligne` : `tout est traité : mettez la V${l.n + 1} en ligne`}`; tone = 'wait'; }
         else { text = `V${l.n} en ligne depuis le ${day(l.at)} · en attente des retours du client`; }
       } else {
         const s = clientState();
-        if (s === 'approved') { text = `V${S.approved.v} validée le ${day(S.approved.at)} · les fichiers finaux sont prêts`; tone = 'ok'; }
+        if (s === 'approved') { text = S.delivery ? `V${S.approved.v} validée · vos fichiers finaux sont prêts` : `V${S.approved.v} validée le ${day(S.approved.at)} · l'équipe prépare vos fichiers finaux`; tone = 'ok'; }
         else if (s === 'old') { text = `Vous regardez la V${curV} · la version en cours est la V${l.n}`; }
         else if (s === 'waiting') { text = `Retours envoyés le ${day(roundOn(l.n).at)} · on prépare la V${l.n + 1}`; }
         else if (s === 'exhausted') { text = `Les ${S.roundsAllowed} tours de retours prévus sont utilisés · il reste à valider la V${l.n}`; tone = 'wait'; }
@@ -1088,9 +1119,16 @@
       const acts = $('[data-locked-actions]');
       const p = $('[data-locked-text]');
       acts.replaceChildren();
-      if (s === 'approved') {
+      if (s === 'approved' && S.delivery) {
+        p.textContent = `Vous avez validé la V${S.approved.v} le ${day(S.approved.at)}. Vos fichiers finaux sont prêts : téléchargez-les et enregistrez-les chez vous, le lien peut expirer au bout de quelques jours.`;
+        const a = el('a', 'btn btn--rec', 'Télécharger les fichiers finaux');
+        a.href = S.delivery.url;
+        a.target = '_blank';
+        a.rel = 'noopener';
+        acts.append(a);
+      } else if (s === 'approved') {
         const v = version(S.approved.v);
-        p.textContent = `Vous avez validé la V${S.approved.v} le ${day(S.approved.at)}. Merci ! Les fichiers finaux vous sont envoyés par l'équipe.`;
+        p.textContent = `Vous avez validé la V${S.approved.v} le ${day(S.approved.at)}. Merci ! L'équipe prépare vos fichiers finaux : vous recevrez un mail avec le lien de téléchargement.`;
         if (v && v.src && !v.hls) {
           const a = el('a', 'btn', 'Télécharger la version validée');
           a.href = v.src;
@@ -1146,7 +1184,37 @@
       if (line) box.append(document.createTextNode(line), document.createElement('br'), undo);
     }
 
+    // Équipe : livrer (après la validation)
+    const deliverForm = $('[data-deliver]');
+    const deliverUrl = $('[data-deliver-url]');
+    function renderDeliver() {
+      const show = role() === 'team' && !!S.approved;
+      deliverForm.hidden = !show;
+      if (!show) return;
+      if (document.activeElement !== deliverUrl) deliverUrl.value = S.delivery ? S.delivery.url : '';
+      $('[data-deliver-btn]').textContent = S.delivery ? 'Changer le lien et prévenir le client' : 'Livrer au client';
+      $('[data-deliver-note]').textContent = S.delivery
+        ? `Livré le ${day(S.delivery.at)} à ${hour(S.delivery.at)} : le client a reçu le lien par mail et le retrouve dans son espace.`
+        : 'Collez le lien des fichiers finaux (WeTransfer, Drive…) : le client le reçoit par mail et le retrouve dans son espace.';
+    }
+    deliverForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const url = deliverUrl.value.trim();
+      if (!/^https?:\/\/[^\s<>"]+$/i.test(url)) { toast('Collez le lien complet, qui commence par https://'); deliverUrl.focus(); return; }
+      if (S.delivery && url === S.delivery.url && !window.confirm('C\'est le même lien : le renvoyer au client ?')) return;
+      const done = await ask({
+        title: 'Livrer au client ?',
+        text: api.demo
+          ? `Dans la démo, rien n'est envoyé : le lien apparaît juste côté client. Lien : ${url}`
+          : `Les personnes du client reçoivent un mail avec ce lien, et le retrouvent dans leur espace. Lien : ${url}`,
+        ok: 'Envoyer le lien',
+        action: () => api.setDelivery(url),
+      });
+      if (done) { deliverUrl.blur(); toast(api.demo ? 'Livré (démo).' : 'Livré : le client a reçu le lien par mail.', true); refresh(); }
+    });
+
     function renderFoot() {
+      renderDeliver();
       const client = role() === 'client';
       const s = clientState();
       $('[data-foot-client]').hidden = !client || !!S.approved || s === 'old' || s === 'none';
@@ -1400,7 +1468,7 @@
     $('[data-me-email]').textContent = `${me.name} · ${me.email}${me.role === 'team' ? ' · équipe BORDZZ' : ''}`;
     if (me.role === 'team') { $('[data-hub-kicker]').textContent = 'Espace équipe'; document.title = 'Espace équipe · BORDZZ'; }
     const [p, v, r] = await Promise.all([
-      sb.from('projects').select('id,title,client_name,rounds_allowed,approved_version,created_at').order('created_at', { ascending: false }),
+      sb.from('projects').select('id,title,client_name,rounds_allowed,approved_version,delivered_at,created_at').order('created_at', { ascending: false }),
       sb.from('versions').select('project_id,n,created_at'),
       sb.from('rounds').select('project_id,version_n,sent_at').is('cancelled_at', null),
     ]);
@@ -1416,7 +1484,8 @@
       const last = vers.reduce((m, x) => Math.max(m, x.n), 0);
       const rounds = r.data.filter((x) => x.project_id === proj.id);
       const waiting = rounds.some((x) => x.version_n === last);
-      if (proj.approved_version) return [team ? `V${proj.approved_version} validée · à livrer` : `V${proj.approved_version} validée`, 'ok'];
+      if (proj.approved_version && proj.delivered_at) return [team ? `V${proj.approved_version} livrée` : `V${proj.approved_version} validée · fichiers prêts`, 'ok'];
+      if (proj.approved_version) return [team ? `V${proj.approved_version} validée · à livrer` : `V${proj.approved_version} validée · fichiers en préparation`, team ? 'wait' : 'ok'];
       if (!last) return [team ? 'Premier montage à mettre en ligne' : 'Premier montage en préparation', team ? 'wait' : ''];
       if (waiting) return [team ? `Retours reçus sur la V${last} · à traiter` : `Retours envoyés · V${last + 1} en préparation`, team ? 'wait' : ''];
       if (rounds.length >= proj.rounds_allowed) return [team ? `V${last} · le client doit valider` : `V${last} à valider`, team ? '' : 'wait'];

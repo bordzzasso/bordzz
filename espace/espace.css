@@ -586,3 +586,11 @@ body:has(.gate:not([hidden])), body:has(.hub:not([hidden])) { height: auto; over
 .gate__team { display: inline-block; margin-top: 18px; font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: inherit; opacity: 0.45; text-decoration: none; border-bottom: 1px solid currentColor; }
 .gate__team:hover { opacity: 1; }
 .gate__team[hidden] { display: none; }
+
+/* Équipe : livrer les fichiers finaux */
+.deliver { display: grid; gap: 10px; margin: 0 0 14px; padding: 12px; border: 1px solid var(--rec); }
+.deliver .field { margin: 0; }
+.deliver .field input { width: 100%; }
+.deliver__note { margin: 0; font-size: 11px; line-height: 1.5; opacity: 0.7; }
+.mlog__re { margin-left: 6px; font-size: 11px; font-weight: 400; color: #111111; }
+.mlog__st.is-bad .mlog__re { color: #111111; }

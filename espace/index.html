@@ -12,9 +12,9 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Martian+Mono:wdth,wght@75..112.5,100..800&display=swap">
-  <link rel="stylesheet" href="espace.css?v=8">
+  <link rel="stylesheet" href="espace.css?v=9">
   <script src="../js/config.js?v=2026-11-28c" defer></script>
-  <script src="espace.js?v=13" defer></script>
+  <script src="espace.js?v=14" defer></script>
 </head>
 <body>
   <p class="toast" data-toast role="alert" hidden></p>
@@ -185,6 +185,12 @@
         </div>
         <div class="side__foot" data-foot-team hidden>
           <p class="side__round" data-team-round hidden></p>
+          <form class="deliver" data-deliver hidden novalidate>
+            <label class="field"><span>Lien des fichiers finaux</span>
+              <input type="url" inputmode="url" autocomplete="off" placeholder="https://we.tl/…" data-deliver-url></label>
+            <button class="btn btn--rec" type="submit" data-deliver-btn>Livrer au client</button>
+            <p class="deliver__note" data-deliver-note></p>
+          </form>
           <button class="btn" type="button" data-new-version>Mettre en ligne une nouvelle version</button>
           <div class="contract">
             <span>Tours de retours prévus au contrat</span>
