@@ -1,0 +1,267 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Espace client — BORDZZ</title>
+  <!-- Page privée : chaque client y accède avec son email, jamais indexée -->
+  <meta name="robots" content="noindex, nofollow, noarchive, nosnippet">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
+  <meta name="theme-color" content="#0a0a0a">
+  <link rel="icon" href="../assets/logo/favicon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Martian+Mono:wdth,wght@75..112.5,100..800&display=swap">
+  <link rel="stylesheet" href="espace.css?v=6">
+  <script src="../js/config.js?v=2026-11-28c" defer></script>
+  <script src="espace.js?v=11" defer></script>
+</head>
+<body>
+  <p class="toast" data-toast role="alert" hidden></p>
+
+  <!-- ==================== Connexion ==================== -->
+  <section class="gate" data-screen="login" hidden aria-labelledby="gate-title">
+    <span class="crop crop--tl"></span><span class="crop crop--tr"></span><span class="crop crop--bl"></span><span class="crop crop--br"></span>
+    <div class="gate__box">
+      <a class="gate__logo" href="../" aria-label="BORDZZ"><span class="top__mark" aria-hidden="true"></span></a>
+      <h1 id="gate-title">Espace client</h1>
+      <p class="gate__lead">Vos montages, vos retours, image par image.</p>
+
+      <form class="gate__form" data-login-form>
+        <label class="field"><span>Votre email</span>
+          <input type="email" name="email" autocomplete="email" required data-login-email>
+        </label>
+        <label class="field" data-login-pass-wrap hidden><span>Mot de passe</span>
+          <input type="password" name="password" autocomplete="current-password" data-login-pass>
+        </label>
+        <button class="btn btn--rec" type="submit" data-login-submit>Recevoir mon lien de connexion</button>
+        <button class="link" type="button" data-login-mode>Se connecter avec un mot de passe</button>
+      </form>
+
+      <form class="gate__form" data-otp-form hidden>
+        <p class="gate__sent" data-otp-sent></p>
+        <label class="field"><span>Code reçu par mail</span>
+          <input type="text" name="token" inputmode="numeric" autocomplete="one-time-code" maxlength="10" data-otp-code>
+        </label>
+        <button class="btn" type="submit">Me connecter</button>
+        <button class="link" type="button" data-otp-back>Utiliser une autre adresse</button>
+      </form>
+      <p class="gate__note">Pas de mot de passe à retenir&nbsp;: on vous envoie un lien à chaque connexion. Utilisez l'email que vous avez donné à BORDZZ.</p>
+    </div>
+  </section>
+
+  <!-- ==================== Projets ==================== -->
+  <section class="hub" data-screen="projects" hidden aria-labelledby="hub-title">
+    <header class="top top--hub">
+      <a class="top__logo" href="../" aria-label="BORDZZ"><span class="top__mark" aria-hidden="true"></span></a>
+      <div class="top__title"><p class="top__client">Espace client</p><h1 id="hub-title">Projets</h1></div>
+      <div class="me"><span data-me-email></span> <button class="link" type="button" data-logout>Se déconnecter</button></div>
+    </header>
+    <div class="hub__body">
+      <ol class="projects" data-projects></ol>
+      <p class="empty empty--hub" data-projects-empty hidden>Aucun projet pour cette adresse. Vérifiez que c'est bien l'email que vous avez donné à BORDZZ, ou écrivez-nous.</p>
+
+      <form class="newp" data-new-project hidden>
+        <h2>Nouveau projet</h2>
+        <div class="newp__grid">
+          <label class="field"><span>Titre</span><input type="text" name="title" required maxlength="200" placeholder="Pagaille // Aftermovie"></label>
+          <label class="field"><span>Client</span><input type="text" name="client" required maxlength="200" placeholder="Festival Pagaille"></label>
+          <label class="field field--wide"><span>Emails du client <i>(un par ligne : « email, Prénom »)</i></span>
+            <textarea name="members" rows="3" required placeholder="camille@pagaille.fr, Camille"></textarea></label>
+          <label class="field"><span>Tours de retours prévus au contrat</span><input type="number" name="rounds" min="0" max="20" value="3" required></label>
+          <label class="field"><span>Code du projet <i>(à écrire sur le contrat)</i></span><input type="text" name="code" required minlength="4" maxlength="12" autocomplete="off" data-new-code></label>
+        </div>
+        <p class="newp__hint">Les personnes du client reçoivent un mail dès que la V1 est en ligne. Le code, lui, ne part jamais par mail&nbsp;: donnez-le vous-mêmes (contrat, devis, en main propre).</p>
+        <button class="btn btn--rec" type="submit">Créer le projet</button>
+      </form>
+    </div>
+  </section>
+
+  <!-- ==================== Retours sur un montage ==================== -->
+  <div class="screen" data-screen="review" hidden>
+    <!-- Bandeau de démonstration (?demo) -->
+    <div class="demo" data-demo hidden>
+      <p><b>Démo</b> Rien n'est envoyé&nbsp;: tout reste dans ce navigateur. Code du projet&nbsp;: <code data-demo-code>—</code></p>
+      <div class="demo__role" role="group" aria-label="Voir comme">
+        <span>Voir comme</span>
+        <button class="tab" type="button" data-role="client" aria-pressed="true">Client</button>
+        <button class="tab" type="button" data-role="team" aria-pressed="false">Équipe BORDZZ</button>
+      </div>
+      <button class="link" type="button" data-demo-reset>Réinitialiser la démo</button>
+    </div>
+
+    <header class="top">
+      <a class="top__logo" href="../" aria-label="BORDZZ"><span class="top__mark" aria-hidden="true"></span></a>
+      <div class="top__title">
+        <p class="top__client"><a class="top__back" href="./" data-back hidden>← Projets</a> <span data-client>—</span></p>
+        <h1 data-title>—</h1>
+      </div>
+      <label class="top__version">
+        <span>Version</span>
+        <select data-version></select>
+      </label>
+      <div class="rounds" data-rounds>
+        <span class="rounds__label">Tours de retours</span>
+        <span class="rounds__boxes" data-rounds-boxes aria-hidden="true"></span>
+        <b data-rounds-text>—</b>
+      </div>
+    </header>
+
+    <p class="status" data-status role="status"></p>
+
+    <main class="review">
+      <section class="stage-wrap" aria-label="Lecteur">
+        <div class="stage" data-stage>
+          <span class="crop crop--tl"></span><span class="crop crop--tr"></span><span class="crop crop--bl"></span><span class="crop crop--br"></span>
+          <video data-video playsinline preload="metadata"></video>
+          <canvas class="ink" data-ink aria-hidden="true"></canvas>
+          <p class="stage__hint" data-draw-hint hidden>Dessinez sur l'image, puis écrivez votre commentaire.</p>
+          <p class="stage__empty" data-stage-empty hidden></p>
+          <button class="stage__big" type="button" data-bigplay aria-label="Lecture">▶</button>
+        </div>
+
+        <div class="bar">
+          <div class="timeline" data-timeline role="slider" tabindex="0" aria-label="Position dans la vidéo" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0" aria-valuetext="00:00:00:00">
+            <span class="timeline__buf" data-buf></span>
+            <span class="timeline__fill" data-fill></span>
+            <span class="timeline__head" data-head></span>
+            <span class="timeline__marks" data-marks></span>
+            <span class="timeline__tip" data-tip hidden></span>
+          </div>
+          <div class="controls">
+            <button class="ctl" type="button" data-play aria-label="Lecture (K)">▶</button>
+            <button class="ctl" type="button" data-step="-1" aria-label="Image précédente (virgule)">◂|</button>
+            <button class="ctl" type="button" data-step="1" aria-label="Image suivante (point)">|▸</button>
+            <p class="tc"><b data-tc>00:00:00:00</b><span>/</span><span data-dur>00:00:00:00</span></p>
+            <span class="controls__space"></span>
+            <label class="ctl ctl--select" title="Qualité" data-quality-wrap hidden><span class="sr-only">Qualité</span>
+              <select data-quality><option value="-1">Auto</option></select>
+            </label>
+            <label class="ctl ctl--select" title="Vitesse"><span class="sr-only">Vitesse</span>
+              <select data-rate><option value="0.5">0,5×</option><option value="1" selected>1×</option><option value="1.5">1,5×</option><option value="2">2×</option></select>
+            </label>
+            <button class="ctl" type="button" data-mute aria-label="Couper le son (M)">SON</button>
+            <button class="ctl" type="button" data-full aria-label="Plein écran (F)">⛶</button>
+          </div>
+        </div>
+
+        <form class="compose" data-compose>
+          <div class="compose__head">
+            <span class="compose__at">Commentaire à <b data-compose-tc>00:00:00:00</b></span>
+            <button class="chip" type="button" data-draw aria-pressed="false">✎ Dessiner</button>
+            <button class="link" type="button" data-draw-clear hidden>Effacer le dessin</button>
+          </div>
+          <label class="sr-only" for="compose-text">Votre commentaire</label>
+          <textarea id="compose-text" data-compose-text rows="2" maxlength="4000" placeholder="Ce qu'il faut changer à cet endroit…"></textarea>
+          <div class="compose__foot">
+            <p class="compose__keys">Entrée ajoute · Maj + Entrée va à la ligne · K pause · J L ±5 s · , . image par image · C commenter</p>
+            <button class="btn" type="submit" data-compose-add>Ajouter</button>
+          </div>
+        </form>
+        <div class="locked" data-locked hidden>
+          <p data-locked-text></p>
+          <div class="locked__actions" data-locked-actions></div>
+        </div>
+      </section>
+
+      <aside class="side" aria-label="Commentaires">
+        <div class="side__head">
+          <h2>Commentaires <span data-count>0</span></h2>
+          <div class="filters" role="group" aria-label="Filtrer">
+            <button class="tab" type="button" data-filter="all" aria-pressed="true">Tous</button>
+            <button class="tab" type="button" data-filter="open" aria-pressed="false">À traiter</button>
+            <button class="tab" type="button" data-filter="done" aria-pressed="false">Résolus</button>
+          </div>
+        </div>
+        <ol class="comments" data-comments></ol>
+        <p class="empty" data-empty hidden></p>
+
+        <div class="side__foot" data-foot-client>
+          <button class="btn btn--rec" type="button" data-send>Envoyer mes retours</button>
+          <button class="btn btn--ghost" type="button" data-approve>Valider cette version</button>
+          <p class="side__note" data-send-note></p>
+          <p class="side__me"><span data-me></span> <button class="link" type="button" data-logout data-live-only>Se déconnecter</button></p>
+        </div>
+        <div class="side__foot" data-foot-team hidden>
+          <p class="side__round" data-team-round hidden></p>
+          <button class="btn" type="button" data-new-version>Mettre en ligne une nouvelle version</button>
+          <div class="contract">
+            <span>Tours de retours prévus au contrat</span>
+            <span class="contract__ctl">
+              <button class="ctl" type="button" data-contract="-1" aria-label="Un tour de moins">−</button>
+              <b data-contract-n>3</b>
+              <button class="ctl" type="button" data-contract="1" aria-label="Un tour de plus">+</button>
+            </span>
+          </div>
+          <p class="side__me"><button class="link" type="button" data-settings data-live-only>Réglages du projet</button> <button class="link" type="button" data-logout data-live-only>Se déconnecter</button></p>
+        </div>
+      </aside>
+    </main>
+  </div>
+
+  <!-- Confirmation (envoi d'un tour, validation, annulations) -->
+  <dialog class="confirm" data-confirm aria-labelledby="confirm-title">
+    <form method="dialog">
+      <h2 id="confirm-title" data-confirm-title>—</h2>
+      <p data-confirm-text>—</p>
+      <label class="confirm__code" data-confirm-code-wrap hidden>
+        <span>Code du projet <i>(il figure sur votre contrat signé)</i></span>
+        <input type="text" inputmode="numeric" autocomplete="off" maxlength="12" data-confirm-code>
+        <small class="confirm__err" data-confirm-err role="alert"></small>
+      </label>
+      <p class="confirm__who" data-confirm-who hidden></p>
+      <div class="confirm__actions">
+        <button class="btn btn--ghost" value="cancel">Annuler</button>
+        <button class="btn btn--rec" value="ok" data-confirm-ok>Confirmer</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Équipe : nouvelle version -->
+  <dialog class="confirm" data-version-dlg aria-labelledby="version-title">
+    <form method="dialog" data-version-form>
+      <h2 id="version-title">Nouvelle version</h2>
+      <p>Envoyez d'abord le montage dans la bibliothèque Bunny, puis collez ici son identifiant (Video ID) ou son lien. Les personnes du client sont prévenues par mail.</p>
+      <label class="field field--paper"><span>Vidéo Bunny (Video ID) ou adresse</span>
+        <input type="text" name="video" autocomplete="off" placeholder="ex. 4f1c2a7e-…" data-version-video></label>
+      <label class="field field--paper"><span>Ce qui change</span>
+        <input type="text" name="note" maxlength="200" placeholder="Corrections du premier tour" data-version-note></label>
+      <small class="confirm__err" data-version-err role="alert"></small>
+      <div class="confirm__actions">
+        <button class="btn btn--ghost" value="cancel">Annuler</button>
+        <button class="btn btn--rec" value="ok" data-version-ok>Mettre en ligne</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Équipe : réglages du projet -->
+  <dialog class="confirm confirm--wide" data-settings-dlg aria-labelledby="settings-title">
+    <form method="dialog">
+      <h2 id="settings-title">Réglages du projet</h2>
+      <h3 class="dlg__h">Les personnes du client</h3>
+      <ul class="members" data-members></ul>
+      <div class="members__add">
+        <input type="email" placeholder="email@client.fr" data-member-email aria-label="Email à inviter">
+        <input type="text" placeholder="Prénom" data-member-name aria-label="Prénom">
+        <button class="btn" type="button" data-member-add>Inviter</button>
+      </div>
+      <h3 class="dlg__h">Code du projet</h3>
+      <p class="dlg__p">Le code n'est jamais affiché&nbsp;: on ne peut que le remplacer. Pensez à donner le nouveau au client.</p>
+      <div class="members__add">
+        <input type="text" placeholder="Nouveau code" data-code-new aria-label="Nouveau code" maxlength="12" autocomplete="off">
+        <button class="btn" type="button" data-code-set>Changer le code</button>
+      </div>
+      <h3 class="dlg__h">Derniers mails</h3>
+      <ul class="mlog" data-mail-log></ul>
+      <h3 class="dlg__h">Supprimer le projet</h3>
+      <p class="dlg__p">Efface le projet, ses versions, ses commentaires et ses tours. Les vidéos restent sur Bunny.</p>
+      <div class="members__add">
+        <button class="btn btn--danger" type="button" data-project-delete>Supprimer ce projet</button>
+      </div>
+      <div class="confirm__actions">
+        <button class="btn btn--ghost" value="close">Fermer</button>
+      </div>
+    </form>
+  </dialog>
+</body>
+</html>

@@ -1,0 +1,39 @@
+<!doctype html>
+<!--
+  Mail de connexion à l'espace client BORDZZ.
+  À coller dans Supabase → Authentication → Emails → Templates,
+  dans « Magic Link » ET dans « Confirm signup » (la toute première connexion d'une adresse).
+  Sujet conseillé : Votre connexion à l'espace BORDZZ
+  {{ .ConfirmationURL }} = le lien ; {{ .Token }} = le code (si le lien a été ouvert par un antivirus, ou sur un autre appareil).
+-->
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light only">
+  <title>BORDZZ</title>
+</head>
+<body style="margin:0;padding:0;background:#0a0a0a;">
+  <div style="display:none;max-height:0;overflow:hidden;opacity:0;">Votre lien et votre code pour ouvrir l'espace client BORDZZ.</div>
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#0a0a0a;">
+    <tr><td align="center" style="padding:32px 12px;">
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:560px;background:#dcdcd8;color:#111111;font-family:Menlo,Consolas,'Courier New',monospace;">
+        <tr><td style="padding:28px 32px 0;"><img src="https://bordzz.fr/assets/logo/bordzz-mail.png" width="122" height="24" alt="BORDZZ" style="display:block;border:0;width:122px;height:24px;"></td></tr>
+        <tr><td style="padding:30px 32px 0;font-size:11px;line-height:1.4;letter-spacing:1.5px;text-transform:uppercase;"><span style="color:#ff3b1f;">&#9679;</span>&nbsp; Connexion</td></tr>
+        <tr><td style="padding:10px 32px 0;font-family:'Arial Narrow','Helvetica Neue',Arial,sans-serif;font-size:30px;line-height:1.05;font-weight:800;text-transform:uppercase;">Votre espace client</td></tr>
+        <tr><td style="padding:22px 32px 0;font-size:14px;line-height:1.6;">
+          <p style="margin:0 0 14px;">Bonjour,</p>
+          <p style="margin:0 0 14px;">Pour ouvrir votre espace BORDZZ, cliquez sur le bouton depuis l'appareil où vous avez fait la demande.</p>
+        </td></tr>
+        <tr><td style="padding:8px 32px 0;"><a href="{{ .ConfirmationURL }}" style="display:inline-block;background:#111111;color:#dcdcd8;text-decoration:none;font-size:12px;font-weight:700;letter-spacing:1px;text-transform:uppercase;padding:14px 22px;">Me connecter &rarr;</a></td></tr>
+        <tr><td style="padding:26px 32px 0;font-size:14px;line-height:1.6;">
+          <p style="margin:0 0 10px;">Ou entrez ce code sur la page de connexion&nbsp;:</p>
+          <p style="margin:0 0 14px;font-size:30px;line-height:1.1;font-weight:700;letter-spacing:6px;">{{ .Token }}</p>
+          <p style="margin:0;font-size:12px;color:#4a4a48;">Le lien et le code ne servent qu'une fois et expirent dans une heure. Vous n'avez rien demandé&nbsp;? Ignorez ce mail&nbsp;: personne ne peut se connecter sans lui.</p>
+        </td></tr>
+        <tr><td style="padding:32px 32px 28px;"><div style="border-top:1px solid #b3b3af;padding-top:16px;font-size:11px;line-height:1.6;color:#4a4a48;">BORDZZ &middot; bordzz.fr<br>Mail envoyé à {{ .Email }} pour la connexion à l'espace client.</div></td></tr>
+      </table>
+    </td></tr>
+  </table>
+</body>
+</html>
