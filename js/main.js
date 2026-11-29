@@ -11,6 +11,10 @@
   const root = document.documentElement;
   const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   const finePointer = window.matchMedia('(hover: hover) and (pointer: fine)').matches;
+  // Connexion lente ou « économie de données » : pas de vidéo lancée d'office (images fixes à la place)
+  const conn = navigator.connection;
+  const saveData = !!(conn && (conn.saveData || /(^|-)2g$/.test(conn.effectiveType || '')));
+  if (saveData) document.documentElement.classList.add('save-data');
   const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
   const lerp = (a, b, t) => a + (b - a) * t;
   const pad = (n, l = 2) => String(n).padStart(l, '0');
@@ -195,9 +199,12 @@
     if (recLabel) recLabel.textContent = p ? 'PAUSE' : 'REC';
   }
   if (toggle) toggle.addEventListener('click', () => setPaused(!heroPaused));
-  if (reduced && video) {
+  if ((reduced || saveData) && video) {
+    // Image fixe : la vidéo ne se charge que si le visiteur appuie sur « Lecture »
     video.removeAttribute('autoplay');
     setPaused(true);
+  } else if (video) {
+    video.preload = 'auto';
   }
 
   if (hero) {
@@ -383,7 +390,7 @@
   });
 
   // Vue grille : l'aperçu animé se lance au survol de la vignette
-  if (finePointer && list) {
+  if (finePointer && !saveData && list) {
     $$('.project__link', list).forEach((a) => {
       const v = $('.project__media video', a);
       if (!v) return;
@@ -404,7 +411,7 @@
     if (work) work.classList.remove('has-bg');
     if (bgVideo) bgVideo.pause();
   }
-  if (finePointer && !reduced && list && bgVideo) {
+  if (finePointer && !reduced && !saveData && list && bgVideo) {
     $$('.project__link', list).forEach((a) => {
       a.addEventListener('pointerenter', () => {
         if (list.dataset.view !== 'list') return;
@@ -440,7 +447,11 @@
   const pCount = $('[data-player-count]');
   const pReel = $('[data-player-reel]');
   const pStrip = $('[data-reel-strip]');
+  const pTc = $('[data-player-tc]');
+  const pShare = $('[data-player-share]');
   const pad2 = (n) => String(n).padStart(2, '0');
+  let pVideo = null; // la vidéo du lecteur (null pour YouTube / Vimeo)
+  let pLink = null; // le projet ouvert
 
   /* Carrousel : un projet peut contenir plusieurs vidéos
      (<ol class="project__reel"> dans le <li class="project">) */
@@ -552,6 +563,8 @@
     pCat.textContent = `${$('.project__cat', a).textContent} · ${$('.project__year', a).textContent}`;
     pScreen.replaceChildren();
     clearReel();
+    pLink = a;
+    pVideo = null;
 
     if (!emb) {
       const card = document.createElement('span');
@@ -574,6 +587,7 @@
       v.autoplay = true;
       v.playsInline = true;
       pScreen.appendChild(v);
+      pVideo = v;
       const items = reelItems(a);
       if (items) {
         buildReel(items, v);
@@ -582,9 +596,62 @@
         v.src = emb.src;
       }
     }
+    window.dispatchEvent(new CustomEvent('bz:track', { detail: { name: 'video', title: $('.project__title', a).textContent.replace(/\s+/g, ' ').trim() } }));
+    // Timecode et « lien à ce moment » : seulement pour nos propres vidéos
+    if (pTc) { pTc.hidden = !pVideo; pTc.textContent = toTC(0); }
+    if (pShare) pShare.hidden = !pVideo;
     hidePreview();
     setPlayerOpen(true);
     player.showModal();
+  }
+
+  /* Lecteur de monteur : J recule, K pause, L avance (Maj : 1 s au lieu de 5),
+     , et . image par image, F plein écran, M coupe le son */
+  function playerKeys(e) {
+    if (!pVideo || e.metaKey || e.ctrlKey || e.altKey) return;
+    const v = pVideo;
+    const end = Number.isFinite(v.duration) ? v.duration : Infinity;
+    const jump = e.shiftKey ? 1 : 5;
+    const k = e.key.toLowerCase();
+    if (k === 'k') { if (v.paused) v.play().catch(() => {}); else v.pause(); }
+    else if (k === 'j') v.currentTime = Math.max(0, v.currentTime - jump);
+    else if (k === 'l') v.currentTime = Math.min(end, v.currentTime + jump);
+    else if (k === ',') { v.pause(); v.currentTime = Math.max(0, v.currentTime - 1 / FPS); }
+    else if (k === '.') { v.pause(); v.currentTime = Math.min(end, v.currentTime + 1 / FPS); }
+    else if (k === 'f') {
+      if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+      else if (pScreen.requestFullscreen) pScreen.requestFullscreen().catch(() => {});
+      else if (v.webkitEnterFullscreen) v.webkitEnterFullscreen();
+    } else if (k === 'm') v.muted = !v.muted;
+    else return;
+    e.preventDefault();
+  }
+
+  // Lien vers le moment affiché : bordzz.fr/#p=004&v=2&t=83.5
+  function momentUrl() {
+    const n = pLink ? $('.project__n', pLink).textContent.trim() : '';
+    const t = pVideo ? Math.floor(pVideo.currentTime * 10) / 10 : 0;
+    let h = `#p=${n}`;
+    if (reel) h += `&v=${reel.i + 1}`;
+    if (t > 0) h += `&t=${t}`;
+    return `${location.origin}${location.pathname}${h}`;
+  }
+
+  // À l'arrivée par un tel lien, on ouvre le projet au bon moment
+  function openFromHash() {
+    const m = location.hash.match(/^#p=(\d+)(?:&v=(\d+))?(?:&t=([\d.]+))?/);
+    if (!m || !list || !player || player.open) return;
+    const a = $$('.project__link', list).find((l) => $('.project__n', l).textContent.trim() === m[1]);
+    if (!a) return;
+    openPlayer(a);
+    if (m[2] && reel) showReel(Number(m[2]) - 1);
+    const t = Number(m[3] || 0);
+    if (t > 0 && pVideo) {
+      const v = pVideo;
+      const seek = () => { v.currentTime = Math.min(t, Math.max(0, (v.duration || t) - 0.1)); };
+      if (v.readyState >= 1) seek();
+      else v.addEventListener('loadedmetadata', seek, { once: true });
+    }
   }
 
   if (list && player) {
@@ -600,8 +667,27 @@
       if (player.open) return; // rouvert entre-temps : ne pas effacer le nouveau projet
       pScreen.replaceChildren();
       clearReel();
+      pVideo = null;
+      pLink = null;
       setPlayerOpen(false);
+      if (/^#p=/.test(location.hash)) history.replaceState(null, '', location.pathname + location.search);
     });
+    player.addEventListener('keydown', playerKeys);
+    if (pShare) {
+      pShare.dataset.label = pShare.textContent;
+      pShare.addEventListener('click', async () => {
+        const url = momentUrl();
+        try {
+          await navigator.clipboard.writeText(url);
+          pShare.textContent = 'Lien copié ✓';
+        } catch (e) {
+          window.prompt('Lien vers ce moment :', url);
+        }
+        setTimeout(() => { pShare.textContent = pShare.dataset.label; }, 1800);
+      });
+    }
+    window.addEventListener('hashchange', openFromHash);
+    openFromHash();
     if (pReel) {
       $('[data-reel-prev]').addEventListener('click', () => reel && showReel(reel.i - 1));
       $('[data-reel-next]').addEventListener('click', () => reel && showReel(reel.i + 1));
@@ -708,6 +794,7 @@
   let lastActive = null;
   let skew = 0;
   let heroWasMoved = false;
+  let lastPlayerF = -1;
 
   function loop(t) {
     const dt = Math.min(64, t - lastT) || 16;
@@ -741,6 +828,12 @@
     if (heroVisible && !heroPaused && root.classList.contains('is-ready')) heroFrames += (dt / 1000) * FPS;
     const hf = Math.floor(heroFrames);
     if (hf !== lastHeroF && heroTc) { heroTc.textContent = toTC(hf); lastHeroF = hf; }
+
+    // Timecode du lecteur, image par image
+    if (playerOpen && pVideo && pTc) {
+      const pf = Math.floor(pVideo.currentTime * FPS + 0.001);
+      if (pf !== lastPlayerF) { pTc.textContent = toTC(pf); lastPlayerF = pf; }
+    }
 
     // Manifeste
     if (words.length) {

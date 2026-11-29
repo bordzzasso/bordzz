@@ -18,15 +18,20 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Martian+Mono:wdth,wght@75..112.5,100..800&display=swap">
-  <link rel="stylesheet" href="css/style.css?v=2026-11-24b">
+  <link rel="stylesheet" href="css/style.css?v=2026-11-28">
 
   <script>
-    // Intro (compte à rebours) : une seule fois par session, jamais si l'utilisateur limite les animations.
+    // Intro (compte à rebours) : une seule fois par session, jamais si l'utilisateur limite les animations,
+    // ni quand on arrive par un lien direct (le brief, ou un moment précis d'une vidéo).
     document.documentElement.classList.add('js');
     try { if (sessionStorage.getItem('bz-intro')) document.documentElement.classList.add('intro-seen'); } catch (e) {}
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) document.documentElement.classList.add('intro-seen');
+    if (/^#(brief|p=)/.test(location.hash)) document.documentElement.classList.add('intro-seen');
   </script>
-  <script src="js/main.js?v=2026-11-24b" defer></script>
+  <script src="js/config.js?v=2026-11-28c" defer></script>
+  <script src="js/main.js?v=2026-11-28" defer></script>
+  <script src="js/brief.js?v=2026-11-28" defer></script>
+  <script src="js/stats.js?v=2026-11-28" defer></script>
 </head>
 <body>
   <a class="skip" href="#main">Aller au contenu</a>
@@ -94,7 +99,7 @@
       <a href="#projets"><i>03</i>Projets</a>
       <a href="#contact"><i>04</i>Contact</a>
     </nav>
-    <p class="menu__foot"><a href="mailto:bordzz.asso@gmail.com">bordzz.asso@gmail.com</a><a href="https://www.instagram.com/bordzz.prod/" target="_blank" rel="noopener">@bordzz.prod ↗</a></p>
+    <p class="menu__foot"><a href="#brief" data-brief-open>Lancer un projet →</a><a href="mailto:bordzz.asso@gmail.com">bordzz.asso@gmail.com</a><a href="https://www.instagram.com/bordzz.prod/" target="_blank" rel="noopener">@bordzz.prod ↗</a></p>
   </div>
 
   <main id="main">
@@ -104,7 +109,8 @@
       <div class="hero__media" aria-hidden="true">
         <!-- VIDÉO DE FOND : montage muet (extraits Ardentes / Pagaille / So La Lune).
              hero-mobile.mp4 = version verticale légère pour téléphone. -->
-        <video class="hero__video" autoplay muted loop playsinline preload="auto" poster="assets/img/hero/poster.jpg">
+        <!-- Lancée par js/main.js, sauf si le visiteur économise ses données ou limite les animations -->
+        <video class="hero__video" muted loop playsinline preload="none" poster="assets/img/hero/poster.jpg">
           <source src="assets/video/hero-mobile.mp4" type="video/mp4" media="(max-width: 700px) and (orientation: portrait)">
           <source src="assets/video/hero.mp4" type="video/mp4">
         </video>
@@ -365,6 +371,11 @@
           <p class="contact__lead" data-reveal data-split>Un événement, un clip, une idée&nbsp;? On en fait un film.</p>
           <p class="contact__sub" data-reveal style="--d:.05s">Organisateurs, artistes, clubs ou autres assos&nbsp;: écrivez à l'association, on regarde chaque projet ensemble.</p>
           <div class="contact__links" data-reveal style="--d:.1s">
+            <a class="btn btn--fill" href="#brief" data-brief-open data-cursor="Brief" data-magnetic>
+              <span class="btn__dot" aria-hidden="true"></span>
+              <span class="btn__label">Lancer un projet</span>
+              <span class="btn__arrow" aria-hidden="true">→</span>
+            </a>
             <a class="contact__mail" href="mailto:bordzz.asso@gmail.com" data-cursor="Écrire">bordzz.asso@gmail.com</a>
             <div class="contact__row">
               <button class="chip chip--ink" type="button" data-copy="bordzz.asso@gmail.com" data-magnetic>Copier l'adresse</button>
@@ -428,6 +439,174 @@
 
   <!-- ============ Éléments flottants ============ -->
 
+  <!-- Bouton « Lancer un projet » : reste à l'écran pendant le défilement -->
+  <a class="fab" href="#brief" data-brief-open data-cursor="Brief" hidden>
+    <span class="crop crop--tl"></span><span class="crop crop--tr"></span><span class="crop crop--bl"></span><span class="crop crop--br"></span>
+    <span class="fab__dot" aria-hidden="true"></span>
+    <span class="fab__label">Lancer un projet</span>
+    <span class="fab__note" data-brief-dispo hidden></span>
+  </a>
+
+  <!-- ============ Brief : le formulaire « Lancer un projet » ============
+       Les réglages (adresse, budgets, dispos, tarifs) sont dans js/config.js -->
+  <div class="brief" id="brief" data-brief role="dialog" aria-modal="true" aria-labelledby="brief-title" hidden>
+    <div class="brief__backdrop" data-brief-close></div>
+    <form class="brief__panel" data-brief-form novalidate>
+      <span class="crop crop--tl"></span><span class="crop crop--tr"></span><span class="crop crop--bl"></span><span class="crop crop--br"></span>
+
+      <header class="brief__head">
+        <p class="brief__rec"><i aria-hidden="true"></i><span id="brief-title">Brief</span> <b data-brief-tc aria-hidden="true">00:00:00:00</b></p>
+        <button class="chip chip--ink" type="button" data-brief-close>Fermer ✕</button>
+      </header>
+
+      <ol class="brief__prog" data-brief-prog aria-hidden="true">
+        <li><b>01</b> Projet</li><li><b>02</b> Date</li><li><b>03</b> Livrables</li>
+        <li><b>04</b> Budget</li><li><b>05</b> Vous</li><li><b>06</b> Récap</li>
+      </ol>
+      <p class="sr-only" aria-live="polite" data-brief-live></p>
+
+      <div class="brief__body" data-brief-body>
+
+        <!-- 01 — Le projet -->
+        <fieldset class="brief__step" data-step>
+          <legend class="brief__q" tabindex="-1">C'est pour quel projet&nbsp;?</legend>
+          <div class="opts">
+            <label class="opt"><input type="radio" name="type" value="aftermovie"><span>Aftermovie</span></label>
+            <label class="opt"><input type="radio" name="type" value="clip"><span>Clip</span></label>
+            <label class="opt"><input type="radio" name="type" value="festival"><span>Festival</span></label>
+            <label class="opt"><input type="radio" name="type" value="concert"><span>Concert</span></label>
+            <label class="opt"><input type="radio" name="type" value="sport"><span>Sport</span></label>
+            <label class="opt"><input type="radio" name="type" value="autre"><span>Autre chose</span></label>
+          </div>
+          <label class="field">
+            <span class="field__label">Le nom de l'événement ou de l'artiste</span>
+            <input type="text" name="nom_projet" autocomplete="off" placeholder="Ex. Festival Pagaille 2027">
+          </label>
+          <div class="brief__refs" data-brief-refs hidden>
+            <p class="field__label">On a déjà filmé ça</p>
+            <ul data-brief-refs-list></ul>
+          </div>
+          <p class="brief__err" data-err role="alert"></p>
+        </fieldset>
+
+        <!-- 02 — Quand et où -->
+        <fieldset class="brief__step" data-step hidden>
+          <legend class="brief__q" tabindex="-1">Quand et où&nbsp;?</legend>
+          <div class="field field--row">
+            <label class="field__grow">
+              <span class="field__label">La date</span>
+              <input type="date" name="date">
+            </label>
+            <label class="opt opt--check"><input type="checkbox" name="date_flou" value="1"><span>Pas encore de date</span></label>
+          </div>
+          <p class="brief__note" data-brief-date-note hidden></p>
+          <p class="field__label field__label--q">Combien de temps sur place&nbsp;?</p>
+          <div class="opts">
+            <label class="opt"><input type="radio" name="duree" value="demi"><span>Une demi-journée</span></label>
+            <label class="opt"><input type="radio" name="duree" value="1j"><span>Une journée</span></label>
+            <label class="opt"><input type="radio" name="duree" value="2j"><span>Deux jours</span></label>
+            <label class="opt"><input type="radio" name="duree" value="3j"><span>Trois jours ou plus</span></label>
+            <label class="opt"><input type="radio" name="duree" value="nsp"><span>Je ne sais pas</span></label>
+          </div>
+          <label class="field">
+            <span class="field__label">Le lieu</span>
+            <input type="text" name="lieu" autocomplete="address-level2" placeholder="Ville, salle, festival…">
+          </label>
+          <p class="brief__err" data-err role="alert"></p>
+        </fieldset>
+
+        <!-- 03 — Ce que vous voulez recevoir -->
+        <fieldset class="brief__step" data-step hidden>
+          <legend class="brief__q" tabindex="-1">Qu'est-ce que vous voulez recevoir&nbsp;?</legend>
+          <p class="brief__hint">Plusieurs choix possibles.</p>
+          <div class="opts">
+            <label class="opt"><input type="checkbox" name="livrables" value="aftermovie"><span>Un aftermovie (1 à 3 min)</span></label>
+            <label class="opt"><input type="checkbox" name="livrables" value="teaser"><span>Un teaser (moins de 30 s)</span></label>
+            <label class="opt"><input type="checkbox" name="livrables" value="vertical"><span>Des formats verticaux (Reels, TikTok)</span></label>
+            <label class="opt"><input type="checkbox" name="livrables" value="photos"><span>Des photos</span></label>
+            <label class="opt"><input type="checkbox" name="livrables" value="captation"><span>La captation complète du live</span></label>
+            <label class="opt"><input type="checkbox" name="livrables" value="clip"><span>Un clip</span></label>
+            <label class="opt"><input type="checkbox" name="livrables" value="autre"><span>Autre chose</span></label>
+          </div>
+          <p class="field__label field__label--q">Pour quand&nbsp;?</p>
+          <div class="opts">
+            <label class="opt"><input type="radio" name="delai" value="libre"><span>Pas pressé</span></label>
+            <label class="opt"><input type="radio" name="delai" value="2sem"><span>Sous deux semaines</span></label>
+            <label class="opt"><input type="radio" name="delai" value="1sem"><span>Sous une semaine</span></label>
+            <label class="opt"><input type="radio" name="delai" value="express"><span>Dès le lendemain</span></label>
+          </div>
+          <p class="brief__err" data-err role="alert"></p>
+        </fieldset>
+
+        <!-- 04 — Le budget -->
+        <fieldset class="brief__step" data-step hidden>
+          <legend class="brief__q" tabindex="-1">Quel budget&nbsp;?</legend>
+          <p class="brief__hint">Une fourchette suffit&nbsp;: elle nous aide à vous proposer la bonne formule.</p>
+          <div class="opts" data-brief-budgets></div>
+          <div class="brief__est" data-brief-est hidden></div>
+          <p class="brief__err" data-err role="alert"></p>
+        </fieldset>
+
+        <!-- 05 — Vous -->
+        <fieldset class="brief__step" data-step hidden>
+          <legend class="brief__q" tabindex="-1">Et vous&nbsp;?</legend>
+          <label class="field">
+            <span class="field__label">Nom et prénom</span>
+            <input type="text" name="nom" autocomplete="name" required>
+          </label>
+          <label class="field">
+            <span class="field__label">Structure <i>(facultatif)</i></span>
+            <input type="text" name="structure" autocomplete="organization" placeholder="Association, festival, artiste, club…">
+          </label>
+          <label class="field">
+            <span class="field__label">Email</span>
+            <input type="email" name="email" autocomplete="email" required>
+          </label>
+          <label class="field">
+            <span class="field__label">Téléphone <i>(facultatif)</i></span>
+            <input type="tel" name="tel" autocomplete="tel">
+          </label>
+          <p class="field__label field__label--q">Comment vous nous avez connus&nbsp;?</p>
+          <div class="opts">
+            <label class="opt"><input type="radio" name="source" value="instagram"><span>Instagram</span></label>
+            <label class="opt"><input type="radio" name="source" value="bouche"><span>Bouche-à-oreille</span></label>
+            <label class="opt"><input type="radio" name="source" value="evenement"><span>Sur un événement</span></label>
+            <label class="opt"><input type="radio" name="source" value="autre"><span>Autrement</span></label>
+          </div>
+          <label class="field">
+            <span class="field__label">Un mot de plus <i>(facultatif)</i></span>
+            <textarea name="message" rows="4" placeholder="L'ambiance, des références, des contraintes…"></textarea>
+          </label>
+          <p class="brief__err" data-err role="alert"></p>
+        </fieldset>
+
+        <!-- 06 — Récap -->
+        <section class="brief__step" data-step hidden aria-labelledby="brief-recap-title">
+          <h3 class="brief__q" id="brief-recap-title" tabindex="-1">On récapitule</h3>
+          <div class="brief__recap" data-brief-recap></div>
+          <p class="brief__legal">Vos réponses servent uniquement à vous répondre. <button type="button" class="brief__link" data-brief-reset>Tout effacer</button></p>
+        </section>
+
+        <!-- Envoyé -->
+        <section class="brief__done" data-brief-done hidden aria-labelledby="brief-done-title">
+          <h3 class="brief__q" id="brief-done-title" tabindex="-1" data-brief-done-title>C'est dans la boîte.</h3>
+          <p class="brief__hint" data-brief-done-text></p>
+          <div class="brief__done-actions">
+            <button type="button" class="chip chip--ink" data-brief-copy>Copier le brief</button>
+            <a class="chip chip--ink" data-brief-mail href="mailto:bordzz.asso@gmail.com">Rouvrir la messagerie</a>
+            <button type="button" class="chip chip--ink" data-brief-new>Nouveau brief</button>
+          </div>
+        </section>
+      </div>
+
+      <footer class="brief__foot">
+        <button type="button" class="brief__back" data-brief-prev>← Retour</button>
+        <span class="brief__saved" data-brief-saved aria-hidden="true">Brouillon enregistré</span>
+        <button type="submit" class="btn btn--fill" data-brief-next><span class="btn__label">Suivant</span> <span class="btn__arrow" aria-hidden="true">→</span></button>
+      </footer>
+    </form>
+  </div>
+
 
   <div class="cursor" aria-hidden="true">
     <span class="cursor__dot"></span>
@@ -451,8 +630,11 @@
     </nav>
     <div class="player__bar player__bar--bottom">
       <span data-player-cat>—</span>
-      <span>BORDZZ [Production]</span>
-      <span>Échap pour fermer</span>
+      <span class="player__mid">
+        <b class="player__tc" data-player-tc aria-label="Timecode">00:00:00:00</b>
+        <button class="chip player__share" type="button" data-player-share hidden>Lien à ce moment</button>
+      </span>
+      <span class="player__keys" title="J recule · K pause · L avance · , et . image par image · F plein écran · M son">J K L · , . · Échap</span>
     </div>
   </dialog>
 </body>
