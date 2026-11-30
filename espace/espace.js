@@ -2851,7 +2851,10 @@
   }
   // « 1 200,50 », « 1200.5 », « 2*450 » → nombre ; vide → null ; illisible → NaN
   const dvNum = (s) => {
-    const t = String(s === null || s === undefined ? '' : s).replace(/[\s  €]/g, '').replace(/,/g, '.').replace(/[x×]/g, '*');
+    let t = String(s === null || s === undefined ? '' : s).replace(/[\s\u00a0\u202f€]/g, '');
+    // « 1.200 » ou « 12.500,50 » : des points pour les milliers, comme on l'écrit souvent en France
+    if (/^-?[1-9]\d{0,2}(\.\d{3})+(,\d+)?$/.test(t)) t = t.replace(/\./g, '');
+    t = t.replace(/,/g, '.').replace(/[x×]/g, '*');
     if (t === '') return null;
     if (/^[-+]?\d*\.?\d+$/.test(t)) return Number(t);
     if (/^[\d.+\-*/()]+$/.test(t)) return dvCalc(t);
@@ -4272,56 +4275,64 @@
       const sub = (el) => hx('p', { class: 'prc__sub' }, el);
       const subs = {};
       const fixedBox = hx('div', { class: 'prc__rows' });
+      let fixedEq = [];
+      let gearEq = [];
       const drawFixed = () => put(fixedBox, ...m.fixed.map((r, i) => {
         const per = hx('select', { 'aria-label': 'Par' }, hx('option', { value: 'mois', text: 'par mois' }), hx('option', { value: 'an', text: 'par an' }));
         per.value = r.per === 'mois' ? 'mois' : 'an';
         per.addEventListener('change', () => { r.per = per.value; touched(); });
-        return hx('div', { class: 'prc__row' }, txt(r, 'label', { 'aria-label': 'Charge', maxlength: 120 }), num(r, 'amount', { placeholder: '0', 'aria-label': 'Montant' }), hx('i', { text: '€' }), per,
-          hx('button', { class: 'dvl__tool', type: 'button', title: 'Retirer', 'aria-label': 'Retirer', onclick: () => { m.fixed.splice(i, 1); drawFixed(); touched(); } }, '×'));
+        const eq = hx('span', { class: 'prc__eq' });
+        fixedEq[i] = eq;
+        return hx('div', { class: 'prc__row' }, txt(r, 'label', { 'aria-label': 'Charge', maxlength: 120 }), num(r, 'amount', { placeholder: '0', 'aria-label': 'Montant' }), hx('i', { text: '€' }), per, eq,
+          hx('button', { class: 'dvl__tool', type: 'button', title: 'Retirer', 'aria-label': 'Retirer', onclick: () => { m.fixed.splice(i, 1); fixedEq = []; drawFixed(); touched(); } }, '×'));
       }));
       drawFixed();
       const gearBox = hx('div', { class: 'prc__rows' });
-      const drawGear = () => put(gearBox, ...m.gear.map((r, i) => hx('div', { class: 'prc__row prc__row--gear' },
-        txt(r, 'label', { 'aria-label': 'Matériel', maxlength: 120 }),
-        num(r, 'price', { placeholder: '0', 'aria-label': 'Prix d\'achat' }), hx('i', { text: '€ sur' }),
-        num(r, 'years', { 'aria-label': 'Durée de vie (ans)' }), hx('i', { text: 'ans' }),
-        hx('button', { class: 'dvl__tool', type: 'button', title: 'Retirer', 'aria-label': 'Retirer', onclick: () => { m.gear.splice(i, 1); drawGear(); touched(); } }, '×'))));
+      const drawGear = () => put(gearBox, ...m.gear.map((r, i) => {
+        const eq = hx('span', { class: 'prc__eq' });
+        gearEq[i] = eq;
+        return hx('div', { class: 'prc__row prc__row--gear' },
+          txt(r, 'label', { 'aria-label': 'Matériel', maxlength: 120 }),
+          num(r, 'price', { placeholder: '0', 'aria-label': 'Prix d\'achat' }), hx('i', { text: '€ sur' }),
+          num(r, 'years', { 'aria-label': 'Durée de vie (ans)' }), hx('i', { text: 'ans' }), eq,
+          hx('button', { class: 'dvl__tool', type: 'button', title: 'Retirer', 'aria-label': 'Retirer', onclick: () => { m.gear.splice(i, 1); gearEq = []; drawGear(); touched(); } }, '×'));
+      }));
       drawGear();
       const field = (label, input, hint) => hx('label', { class: 'field prc__f' }, hx('span', {}, label, hint ? hx('i', { text: ` ${hint}` }) : null), input);
       const roundSel = hx('select', {}, [['1', 'à l\'euro près'], ['5', 'à 5 € près'], ['10', 'à 10 € près'], ['50', 'à 50 € près']].map(([v, l]) => hx('option', { value: v, text: l })));
       roundSel.value = String(m.round_to || '5');
       roundSel.addEventListener('change', () => { m.round_to = roundSel.value; touched(); });
 
-      subs.fixed = hx('b');
-      subs.gear = hx('b');
-      subs.pay = hx('b');
-      subs.hours = hx('b');
+      subs.fixed = hx('span');
+      subs.gear = hx('span');
+      subs.pay = hx('span');
+      subs.hours = hx('span');
       const form = hx('div', { class: 'prc__form' },
         hx('section', { class: 'dve__card' }, hx('h2', { class: 'st__h', text: '1. Les charges de l\'année' }),
           hx('p', { class: 'st__hint', text: 'Tout ce que l\'association paie, qu\'il y ait des tournages ou non. Un montant au mois est compté douze fois.' }),
           fixedBox,
           hx('button', { class: 'link', type: 'button', onclick: () => { m.fixed.push({ label: '', amount: '', per: 'mois' }); drawFixed(); touched(); } }, '+ Ajouter une charge'),
-          sub(['Charges : ', subs.fixed, ' par an'])),
+          sub([subs.fixed])),
         hx('section', { class: 'dve__card' }, hx('h2', { class: 'st__h', text: '2. Le matériel' }),
           hx('p', { class: 'st__hint', text: 'Ce que vous avez acheté (ou allez acheter), divisé par le nombre d\'années où il servira : c\'est ce qu\'il faut mettre de côté chaque année pour le remplacer.' }),
           gearBox,
           hx('button', { class: 'link', type: 'button', onclick: () => { m.gear.push({ label: '', price: '', years: '4' }); drawGear(); touched(); } }, '+ Ajouter du matériel'),
-          sub(['Matériel : ', subs.gear, ' par an'])),
+          sub([subs.gear])),
         hx('section', { class: 'dve__card' }, hx('h2', { class: 'st__h', text: '3. Ce que vous voulez gagner' }),
-          hx('p', { class: 'st__hint', text: 'Ce que vous voulez vous verser (salaire, défraiement…). Laissez vide si personne n\'est payé : le taux couvrira alors les charges et le matériel.' }),
+          hx('p', { class: 'st__hint', text: 'Ce que vous voulez vous verser (salaire, défraiement…). Le montant est par personne : il est multiplié par le nombre de personnes et de mois. Laissez vide si personne n\'est payé : le taux couvrira alors les charges et le matériel.' }),
           hx('div', { class: 'dve__grid dve__grid--4' },
             field('Personnes', num(m, 'people')),
             field('Par personne et par mois', num(m, 'pay_month', { placeholder: '0' }), '(€)'),
             field('Mois par an', num(m, 'pay_months')),
             field('Charges sociales', num(m, 'social_pct'), '(% ; 0 si pas salarié)')),
-          sub(['Rémunération : ', subs.pay, ' par an'])),
+          sub([subs.pay])),
         hx('section', { class: 'dve__card' }, hx('h2', { class: 'st__h', text: '4. Le temps vendu' }),
           hx('p', { class: 'st__hint', text: 'On ne vend pas toutes ses heures : préparation des devis, admin, prospection, formation, projets perso… La part vendue est souvent autour de la moitié.' }),
           hx('div', { class: 'dve__grid dve__grid--3' },
             field('Jours de travail par an et par personne', num(m, 'days_year')),
             field('Heures par jour', num(m, 'hours_day')),
             field('Part du temps vendue aux clients', num(m, 'billable_pct'), '(%)')),
-          sub(['Temps vendu : ', subs.hours, ' par an'])),
+          sub([subs.hours])),
         hx('section', { class: 'dve__card' }, hx('h2', { class: 'st__h', text: '5. Marge, frais et arrondis' }),
           hx('div', { class: 'dve__grid dve__grid--4' },
             field('Marge (réserve, projets, imprévus)', num(m, 'margin_pct'), '(%)'),
@@ -4332,10 +4343,18 @@
       const sim = { days: '6' };
       function drawRes() {
         const c = prCompute(m);
-        subs.fixed.textContent = eur0(c.fixed);
-        subs.gear.textContent = eur0(c.gear);
-        subs.pay.textContent = eur0(c.pay);
-        subs.hours.textContent = `${Math.round(c.hours).toLocaleString('fr-FR')} h (≈ ${dvHours(c.weekly)} par personne et par semaine)`;
+        const nn = (x) => numOr(x, 0);
+        const fr0 = (x) => Number(x || 0).toLocaleString('fr-FR', { maximumFractionDigits: 2 });
+        // Chaque ligne : ce qu'elle compte sur un an
+        m.fixed.forEach((r, i) => { if (fixedEq[i]) fixedEq[i].textContent = nn(r.amount) ? `= ${eur0(nn(r.amount) * (r.per === 'mois' ? 12 : 1))}/an` : ''; });
+        m.gear.forEach((r, i) => { if (gearEq[i]) gearEq[i].textContent = nn(r.price) && nn(r.years) > 0 ? `= ${eur0(nn(r.price) / nn(r.years))}/an` : ''; });
+        // Les sous-totaux, avec le calcul écrit en entier
+        put(subs.fixed, 'Charges fixes : ', hx('b', { text: eur0(c.fixed) }), ' par an', c.fixed ? ` (${eur0(c.fixed / 12)} par mois)` : '');
+        put(subs.gear, 'Matériel à remplacer : ', hx('b', { text: eur0(c.gear) }), ' par an');
+        put(subs.pay, `${fr0(nn(m.people))} personne${nn(m.people) > 1 ? 's' : ''} × ${eur0(nn(m.pay_month))} × ${fr0(nn(m.pay_months))} mois`,
+          nn(m.social_pct) ? ` + ${dvPct(nn(m.social_pct))} de charges sociales` : '', ' = ', hx('b', { text: eur0(c.pay) }), ' par an');
+        put(subs.hours, `${fr0(nn(m.people))} personne${nn(m.people) > 1 ? 's' : ''} × ${fr0(nn(m.days_year))} jours × ${dvHours(c.hd)} × ${dvPct(nn(m.billable_pct))} vendus = `,
+          hx('b', { text: `${Math.round(c.hours).toLocaleString('fr-FR')} h` }), ` par an (≈ ${dvHours(c.weekly)} vendues par personne et par semaine)`);
         const share = (x) => (c.total ? `${(x / c.total) * 100}%` : '0%');
         const bar = hx('div', { class: 'prc__bar' },
           ...[['fixed', c.fixed], ['gear', c.gear], ['pay', c.pay]].map(([k, v]) => { const s = hx('span', { class: `is-${k}` }); s.style.width = share(v); return s; }));
@@ -4345,26 +4364,30 @@
           const d = numOr(sim.days, 0);
           const ca = d * c.sell * c.hd;
           const left = ca - c.total / 12;
-          put(simOut, 'Chiffre d\'affaires ', hx('b', { text: eur0(ca) }), ' · charges ', hx('b', { text: eur0(c.total / 12) }), ' · reste ',
-            hx('b', { class: left < 0 ? 'is-neg' : 'is-pos', text: eur0(left) }), ' par mois');
+          put(simOut, 'Chiffre d\'affaires ', hx('b', { text: eur0(ca) }), ' − tout ce qu\'il faut couvrir ', hx('b', { text: eur0(c.total / 12) }), ' = ',
+            hx('b', { class: left < 0 ? 'is-neg' : 'is-pos', text: eur0(left) }), ' par mois', c.pay ? ' (rémunération déjà payée)' : '');
         };
         simIn.addEventListener('input', () => { sim.days = simIn.value; drawSim(); });
         drawSim();
         const big = (l, v, s, cls = '') => hx('div', { class: `prc__big ${cls}` }, hx('span', { text: l }), hx('b', { text: v }), s ? hx('small', { text: s }) : null);
         put(res, 
           c.hours > 0 && c.total > 0 ? null : hx('p', { class: 'dve__p', text: 'Remplissez au moins les charges ou la rémunération, et le temps vendu : le calcul se fait en direct.' }),
-          big('Une heure vous coûte', `${eur(c.cost)}`, 'coût de revient : en dessous, vous perdez de l\'argent'),
+          big('Une heure vous coûte', `${eur(c.cost)}`, c.hours > 0 ? `${eur0(c.total)} à couvrir ÷ ${Math.round(c.hours).toLocaleString('fr-FR')} h vendues. En dessous, vous perdez de l'argent.` : 'coût de revient : en dessous, vous perdez de l\'argent'),
           big('Taux horaire conseillé', `${eur0(c.advised)}/h`, `coût + ${dvPct(numOr(m.margin_pct, 0))} de marge`, 'is-main'),
           numOr(m.sell_override, 0) > 0 ? big('Taux choisi pour les devis', `${eur0(c.sell)}/h`, c.sell < c.cost ? 'attention : sous le coût de revient' : '', c.sell < c.cost ? 'is-bad' : '') : null,
           hx('div', { class: 'prc__pair' },
             big('Journée', eur0(c.sell * c.hd), `${dvHours(c.hd)} vendues`),
             big('Demi-journée', eur0((c.sell * c.hd) / 2))),
+          hx('p', { class: 'prc__h', text: 'À couvrir sur un an' }),
           hx('dl', { class: 'dvp__dl' },
-            hx('dt', { text: 'Charges de l\'année' }), hx('dd', {}, hx('b', { text: eur0(c.total) })),
+            hx('dt', { text: 'Charges fixes' }), hx('dd', {}, hx('b', { text: eur0(c.fixed) })),
+            hx('dt', { text: 'Matériel à remplacer' }), hx('dd', {}, hx('b', { text: eur0(c.gear) })),
+            hx('dt', { text: 'Rémunération' }), hx('dd', {}, hx('b', { text: eur0(c.pay) })),
+            hx('dt', { class: 'prc__tot', text: 'Total' }), hx('dd', { class: 'prc__tot' }, hx('b', { text: eur0(c.total) }), hx('small', { text: `${eur0(c.total / 12)} par mois` })),
             hx('dt', { text: 'Chiffre d\'affaires à viser' }), hx('dd', {}, hx('b', { text: eur0(c.target) }), hx('small', { text: `${eur0(c.target / 12)} par mois` })),
             hx('dt', { text: 'Point mort' }), hx('dd', {}, hx('b', { text: c.breakeven !== null ? `${(Math.ceil(c.breakeven * 2) / 2).toLocaleString('fr-FR')} jours vendus par mois` : '—' }))),
           bar,
-          hx('p', { class: 'prc__legend' }, hx('span', { class: 'is-fixed' }, 'charges'), hx('span', { class: 'is-gear' }, 'matériel'), hx('span', { class: 'is-pay' }, 'rémunération')),
+          hx('p', { class: 'prc__legend' }, hx('span', { class: 'is-fixed' }, 'charges fixes'), hx('span', { class: 'is-gear' }, 'matériel'), hx('span', { class: 'is-pay' }, 'rémunération')),
           hx('div', { class: 'prc__sim' }, hx('label', {}, 'Si vous vendez ', simIn, ' jours par mois :'), simOut));
       }
       drawRes();
