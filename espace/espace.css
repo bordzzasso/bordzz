@@ -734,14 +734,15 @@ a.link { color: inherit; }
 /* ==========================================================================
    Devis et factures (équipe)
    ========================================================================== */
-.dv__body { width: min(1320px, 100%); }
+.dv__body { width: min(1360px, 100%); }
 .dv__tabs { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0 0 22px; }
 .dv__state { margin: 0 0 0 auto; font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--rec); }
 .dv__bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin: 0 0 16px; }
 .dv__bar .st__periods { flex: 1 1 auto; }
 .dv__bar > .btn { margin-left: auto; }
 .dv__hint { flex: 1 1 380px; margin: 0 !important; }
-.dv__search input { width: min(320px, 70vw); padding: 9px 11px; border: 1px solid var(--line-2); background: var(--bg); font-size: 12.5px; }
+.dv__h2 { margin: 34px 0 8px; }
+.dv__search input { width: min(300px, 70vw); padding: 9px 11px; border: 1px solid var(--line-2); background: var(--bg); font-size: 12.5px; }
 .dv__search input:focus { outline: none; border-color: var(--paper-3); }
 .dv select, .dva select {
   width: 100%;
@@ -757,11 +758,17 @@ a.link { color: inherit; }
 .dv input:disabled, .dv textarea:disabled, .dv select:disabled { opacity: 0.55; cursor: not-allowed; }
 .dv__danger { color: #ff8a75 !important; border-color: rgba(255, 59, 31, 0.45) !important; }
 .dv__danger:hover { background: var(--rec) !important; color: var(--ink) !important; }
+.dv__tip { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; margin: 0 0 18px; padding: 14px 16px; border: 1px solid var(--rec); background: rgba(255, 59, 31, 0.07); }
+.dv__tip p { flex: 1 1 360px; margin: 0; font-size: 12.5px; line-height: 1.5; }
+.dv__tip b { color: var(--rec); }
 
 /* La liste des devis */
-.dv__kpis .st__kpi-v { font-size: clamp(1.5rem, 2.6vw, 2.2rem); }
+.dv__kpis { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.dv__kpis .st__kpi-v { font-size: clamp(1.4rem, 2.3vw, 2rem); }
+.st__kpi.is-hot .st__kpi-v { color: var(--rec); }
+.st__kpi.is-good .st__kpi-v { color: var(--ok); }
 .dv__list { display: grid; gap: 1px; margin: 0; padding: 0; list-style: none; background: var(--line); border: 1px solid var(--line); }
-.dvq { display: grid; grid-template-columns: 8.5em minmax(0, 1fr) minmax(0, 15em) 8.5em; align-items: center; gap: 6px 20px; width: 100%; padding: 15px 18px; border: 0; background: var(--bg); color: var(--paper-3); text-align: left; cursor: pointer; transition: background-color 0.2s; }
+.dvq { display: grid; grid-template-columns: 8.5em minmax(0, 1fr) minmax(0, 15em) 9em; align-items: center; gap: 6px 20px; width: 100%; padding: 15px 18px; border: 0; background: var(--bg); color: var(--paper-3); text-align: left; cursor: pointer; transition: background-color 0.2s; }
 .dvq:hover { background: var(--bg-2); }
 .dvq__n { display: grid; gap: 2px; font-size: 11px; }
 .dvq__n b { font-size: 12px; letter-spacing: 0.02em; }
@@ -772,10 +779,23 @@ a.link { color: inherit; }
 .dvq__st { display: grid; gap: 4px; justify-items: start; }
 .dvq__hint { font-size: 10.5px; opacity: 0.6; }
 .dvq__hint.is-hot { color: var(--rec); opacity: 1; }
-.dvq__amount { font-size: 15px; font-weight: 700; font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
+.dvq__amount { display: grid; justify-items: end; gap: 2px; font-size: 15px; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.dvq__amount small { font-size: 10.5px; font-weight: 400; opacity: 0.55; }
 .pcard__status[data-tone="off"]::before { background: transparent; border: 1px solid var(--paper); }
 .dvq .pcard__status { color: var(--paper-3); font-size: 10.5px; }
 .dvq .pcard__status[data-tone="wait"] { color: var(--rec); }
+
+/* Nouveau devis : les cartes de modèles */
+.dvt__grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 12px; margin: 0 0 18px; }
+.dvt { position: relative; display: grid; border: 1px solid var(--line-2); background: var(--bg); transition: border-color 0.2s, background-color 0.2s; }
+.dvt:hover { border-color: var(--paper-3); background: var(--bg-2); }
+.dvt__go { display: grid; align-content: start; gap: 8px; min-height: 150px; padding: 18px; border: 0; background: none; color: var(--paper-3); text-align: left; cursor: pointer; }
+.dvt__name { font-size: 1.25rem; font-weight: 800; font-stretch: 75%; line-height: 1.05; text-transform: uppercase; }
+.dvt__desc { font-size: 12px; line-height: 1.5; opacity: 0.75; }
+.dvt__meta { margin-top: auto; font-size: 10.5px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--rec); }
+.dvt.is-blank { border-style: dashed; }
+.dvt.is-backup { border-color: var(--rec); }
+.dvt__drop { position: absolute; right: 14px; bottom: 14px; }
 
 /* La fiche d'un devis */
 .dve__head { display: grid; gap: 10px; margin: 0 0 18px; justify-items: start; }
@@ -783,42 +803,49 @@ a.link { color: inherit; }
 .dve__title .pcard__status { color: var(--paper-3); font-size: 11px; font-weight: 400; letter-spacing: 0.06em; }
 .dve__lock { margin: 0; padding: 10px 12px; border-left: 3px solid var(--paper); background: var(--bg-2); font-size: 12px; line-height: 1.5; }
 .dve__lock.is-warn { border-color: var(--rec); }
-.dve { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 18px; align-items: start; }
+.dve__nav { display: flex; flex-wrap: wrap; gap: 6px; }
+.dve { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 18px; align-items: start; }
 .dve__form { display: grid; gap: 14px; min-width: 0; }
-.dve__card { padding: 18px; border: 1px solid var(--line-2); background: var(--bg); }
+.dve__card { padding: 18px; border: 1px solid var(--line-2); background: var(--bg); scroll-margin-top: 16px; }
 .dv [data-dv-pane="settings"] .dve__card { margin-bottom: 14px; }
 .dve__grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
 .dve__grid--3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.dve__grid--4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .dve__wide { grid-column: 1 / -1; }
 .dve__span2 { grid-column: span 2; }
 .dve__span3 { grid-column: 1 / -1; }
-.dve .field input, .dve .field textarea, .dv [data-dv-pane="settings"] .field input, .dv [data-dv-pane="settings"] .field textarea { font-size: 13px; padding: 10px 11px; }
-.dve__wide.field:has(select) { margin-bottom: 14px; }
+.dve .field input, .dve .field textarea, .dv [data-dv-pane="settings"] .field input, .dv [data-dv-pane="settings"] .field textarea, .prc .field input { font-size: 13px; padding: 10px 11px; }
+.dve__pick { margin-bottom: 14px; }
 .dve__checks { grid-column: 1 / -1; display: grid; gap: 8px; }
 .dve__check { display: flex; gap: 10px; align-items: flex-start; font-size: 12px; line-height: 1.45; cursor: pointer; }
 .dve__check input { flex: none; width: 15px; height: 15px; margin: 1px 0 0; accent-color: var(--rec); }
 .dve__internal textarea { border-style: dashed; }
+.dve__chips { display: flex; gap: 4px; text-transform: none; }
+.dve__chips .chip { padding: 4px 7px; font-size: 10px; }
 .dve__add { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
-.dve__catpick { width: auto !important; min-width: 260px; flex: 1; }
 
 /* Les lignes (devis et catalogue) */
 .dvl__list { display: grid; gap: 1px; margin: 0; padding: 0; list-style: none; background: var(--line); border: 1px solid var(--line); }
-.dvl, .dvk {
+.dvl {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 4.5em 8.5em 6.5em 6.5em 7.5em auto;
-  grid-template-areas: "main qty unit pu cost tot tools" "main opts opts opts opts opts tools";
+  grid-template-columns: 22px minmax(0, 1fr) 4.5em 8.2em 6.8em 7.4em auto;
+  grid-template-areas:
+    "grip main qty unit pu tot tools"
+    "grip main int int int int tools"
+    "grip opts opts opts opts opts tools";
   gap: 8px 10px;
   align-items: start;
-  padding: 12px;
+  padding: 12px 12px 12px 6px;
   background: var(--bg);
 }
-.dvk { grid-template-columns: minmax(0, 1fr) 8.5em 7em 7em auto auto; grid-template-areas: "main unit pu cost tools save" "main opts opts opts tools save"; }
-.dvk .btn { grid-area: save; align-self: start; padding: 9px 11px; }
-.dvk.is-dirty { box-shadow: inset 3px 0 0 var(--rec); }
 .dvl.is-off .dvl__tot { text-decoration: line-through; opacity: 0.55; }
-.dvk.is-off > :not(.dvl__opts):not(.dvl__tools):not(.btn) { opacity: 0.5; }
+.dvl.is-drag, .dvs.is-drag { opacity: 0.4; }
+.dvl.drop-before, .dvs.drop-before { box-shadow: inset 0 3px 0 var(--rec); }
+.dvl.drop-after, .dvs.drop-after { box-shadow: inset 0 -3px 0 var(--rec); }
+.dvl__grip { grid-area: grip; align-self: stretch; width: 22px; padding: 0; border: 0; background: none; color: var(--paper); font-size: 12px; letter-spacing: -2px; cursor: grab; opacity: 0.45; }
+.dvl__grip:hover { opacity: 1; }
 .dvl__main { grid-area: main; display: grid; gap: 6px; min-width: 0; }
-.dvl__label, .dvl__desc, .dvl__f input {
+.dvl__label, .dvl__desc, .dvl__f input, .dvs__label {
   width: 100%;
   padding: 8px 9px;
   border: 1px solid var(--line-2);
@@ -827,28 +854,59 @@ a.link { color: inherit; }
   font-size: 13px;
 }
 .dvl__label { font-weight: 700; }
-.dvl__desc { font-size: 11.5px; line-height: 1.45; resize: vertical; min-height: 34px; opacity: 0.85; }
-.dvl__label:focus, .dvl__desc:focus, .dvl__f input:focus { outline: none; border-color: var(--paper-3); }
+.dvl__desc { font-size: 11.5px; line-height: 1.45; resize: none; min-height: 34px; overflow: hidden; opacity: 0.85; }
+.dvl__label:focus, .dvl__desc:focus, .dvl__f input:focus, .dvs__label:focus { outline: none; border-color: var(--paper-3); }
 .dvl__f { display: grid; gap: 4px; font-size: 9.5px; letter-spacing: 0.08em; text-transform: uppercase; opacity: 0.9; }
-.dvl__f span { opacity: 0.6; }
+.dvl__f span { opacity: 0.6; white-space: nowrap; }
 .dvl__f input { text-align: right; font-variant-numeric: tabular-nums; }
 .dvl__f select { padding: 8px 7px; font-size: 12px; }
 .dvl__qty { grid-area: qty; }
 .dvl__unit { grid-area: unit; }
 .dvl__pu { grid-area: pu; }
-.dvl__cost { grid-area: cost; }
-.dvl__cost input { border-style: dashed; color: var(--paper-2); }
+.dvl__pu input::placeholder { color: var(--rec); opacity: 0.7; }
 .dvl__tot { grid-area: tot; align-self: end; padding: 9px 0; font-size: 13px; font-weight: 700; text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.dvl__opts { grid-area: opts; display: flex; flex-wrap: wrap; gap: 14px; font-size: 11px; }
+.dvl__int { grid-area: int; display: flex; flex-wrap: wrap; align-items: end; gap: 8px 10px; }
+.dvl__int .dvl__f { width: 6.8em; }
+.dvl__int .dvl__f span { overflow: hidden; text-overflow: ellipsis; }
+.dvl__hours input, .dvl__cost input { border-style: dashed; color: var(--paper-2); }
+.dvl__sug { align-self: end; margin-bottom: 2px; padding: 6px 8px; border: 1px dashed var(--line-2); background: none; color: var(--paper-3); font-size: 11px; cursor: pointer; white-space: nowrap; }
+.dvl__sug:hover { border-color: var(--paper-3); }
+.dvl__sug.is-low { border-color: var(--rec); color: var(--rec); }
+.dvl__sug.is-ok { border-color: transparent; color: var(--ok); cursor: default; }
+.dvl__sug.is-muted { opacity: 0.6; }
+.dvl__rate { align-self: end; padding-bottom: 8px; font-size: 11px; opacity: 0.6; font-variant-numeric: tabular-nums; }
+.dvl__opts { grid-area: opts; display: flex; flex-wrap: wrap; align-items: center; gap: 14px; font-size: 11px; }
 .dvl__opts label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
 .dvl__opts input { accent-color: var(--rec); }
 .dvl__tools { grid-area: tools; display: flex; flex-direction: column; gap: 4px; }
 .dvl__tool { width: 28px; height: 26px; padding: 0; border: 1px solid var(--line-2); background: transparent; font-size: 13px; cursor: pointer; }
 .dvl__tool:hover:not(:disabled) { border-color: var(--paper-3); }
 .dvl__tool:disabled { opacity: 0.25; cursor: default; }
+/* Un titre de partie */
+.dvs { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto auto; gap: 10px; align-items: center; padding: 14px 12px 10px 6px; background: var(--bg-2); }
+.dvs__label { font-size: 15px; font-weight: 800; font-stretch: 75%; letter-spacing: 0.02em; text-transform: uppercase; border-color: transparent; background: transparent; }
+.dvs__label:hover { border-color: var(--line-2); }
+.dvs__sub { font-size: 12px; font-variant-numeric: tabular-nums; opacity: 0.65; white-space: nowrap; }
+.dvs .dvl__tools { flex-direction: row; }
+.dvs > * { grid-area: auto; }
+.dvs .dvl__grip { align-self: center; height: 26px; }
+
+/* Le catalogue et les modèles dans la fiche */
+.dvcat { margin-top: 10px; padding: 12px; border: 1px solid var(--line-2); background: var(--bg-2); }
+.dvcat__top { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; }
+.dvcat__top input { flex: 1; padding: 9px 11px; border: 1px solid var(--line-2); background: var(--bg); font-size: 13px; }
+.dvcat__top input:focus { outline: none; border-color: var(--paper-3); }
+.dvcat__list { display: grid; gap: 12px; max-height: 360px; overflow-y: auto; }
+.dvcat__g { display: grid; gap: 4px; }
+.dvcat__h { margin: 0; font-size: 10px; letter-spacing: 0.1em; text-transform: uppercase; opacity: 0.55; }
+.dvcat__i { display: grid; grid-template-columns: minmax(0, 1fr) auto 24px; gap: 12px; align-items: center; width: 100%; padding: 9px 10px; border: 1px solid var(--line); background: var(--bg); color: var(--paper-3); text-align: left; cursor: pointer; font-size: 12.5px; transition: border-color 0.2s, background-color 0.2s; }
+.dvcat__i:hover { border-color: var(--paper-3); }
+.dvcat__i span { font-size: 11px; opacity: 0.6; white-space: nowrap; }
+.dvcat__i i { font-style: normal; font-size: 16px; text-align: center; color: var(--rec); }
+.dvcat__i.is-added { border-color: var(--ok); background: rgba(143, 209, 138, 0.12); }
 
 /* Le panneau de droite */
-.dve__side { position: sticky; top: 16px; display: grid; gap: 12px; }
+.dve__side { position: sticky; top: 16px; display: grid; gap: 12px; max-height: calc(100vh - 32px); overflow-y: auto; scrollbar-width: thin; }
 .dve__box { padding: 16px; border: 1px solid var(--line-2); background: var(--bg-2); }
 .dve__box .st__h { margin-bottom: 10px; }
 .dve__sum { width: 100%; border-collapse: collapse; font-size: 12.5px; font-variant-numeric: tabular-nums; }
@@ -856,16 +914,11 @@ a.link { color: inherit; }
 .dve__sum td:last-child { text-align: right; white-space: nowrap; }
 .dve__sum .is-total td { padding: 10px 0; border-top: 1px solid var(--paper-3); border-bottom: 1px solid var(--paper-3); font-size: 17px; font-weight: 800; font-stretch: 75%; text-transform: uppercase; }
 .dve__sum .is-soft td { opacity: 0.6; font-size: 11.5px; }
-.dve__margin { display: grid; gap: 2px; margin: 12px 0 0; padding: 10px 12px; border: 1px dashed var(--line-2); font-size: 11.5px; }
-.dve__margin span { font-size: 10px; letter-spacing: 0.08em; text-transform: uppercase; opacity: 0.6; }
-.dve__margin b { font-size: 18px; color: var(--ok); font-variant-numeric: tabular-nums; }
-.dve__margin.is-neg b { color: var(--rec); }
-.dve__margin.is-empty { opacity: 0.55; }
 .dve__box .pf__state { margin: 12px 0 0; font-size: 10.5px; }
 .dve__acts { display: grid; gap: 6px; margin-top: 12px; }
 .dve__acts .btn { width: 100%; }
 .dve__p { margin: 0 0 10px; font-size: 12px; line-height: 1.5; }
-.dve__small { font-size: 11px; opacity: 0.6; }
+.dve__small { margin: 8px 0 0; font-size: 11px; line-height: 1.5; opacity: 0.65; }
 .dve__code { display: flex; align-items: baseline; gap: 12px; margin: 0 0 8px; }
 .dve__code span { font-size: 10px; letter-spacing: 0.08em; text-transform: uppercase; opacity: 0.6; }
 .dve__code b { font-size: 22px; letter-spacing: 0.18em; color: var(--rec); font-variant-numeric: tabular-nums; }
@@ -877,6 +930,49 @@ a.link { color: inherit; }
 .dve__mlog .mlog__what { grid-column: 1 / -1; grid-row: 2; }
 .dve__mlog .mlog__at { color: var(--paper); }
 .dve__mlog .link { color: var(--paper-3); }
+
+/* La rentabilité */
+.dvp { border-style: dashed; }
+.dvp__dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 14px; margin: 0 0 12px; font-size: 11.5px; }
+.dvp__dl dt { opacity: 0.6; }
+.dvp__dl dd { display: grid; justify-items: end; margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+.dvp__dl dd b { font-size: 13px; }
+.dvp__dl dd small { font-size: 10.5px; opacity: 0.55; }
+.dvp__rate { display: grid; gap: 2px; margin: 0 0 12px; padding: 12px; border-left: 3px solid var(--paper); background: var(--bg); }
+.dvp__rate span { font-size: 10px; letter-spacing: 0.08em; text-transform: uppercase; opacity: 0.6; }
+.dvp__rate b { font-size: 28px; font-weight: 800; font-stretch: 75%; line-height: 1; font-variant-numeric: tabular-nums; }
+.dvp__rate small { font-size: 11px; opacity: 0.6; }
+.dvp__rate.is-good { border-color: var(--ok); }
+.dvp__rate.is-good b { color: var(--ok); }
+.dvp__rate.is-mid { border-color: #f0b44c; }
+.dvp__rate.is-mid b { color: #f0b44c; }
+.dvp__rate.is-bad { border-color: var(--rec); }
+.dvp__rate.is-bad b { color: var(--rec); }
+.dvp__gauge { position: relative; height: 10px; margin: 18px 0 22px; background: var(--bg-3); }
+.dvp__fill { position: absolute; inset: 0 auto 0 0; background: var(--ok); }
+.dvp__gauge.is-mid .dvp__fill { background: #f0b44c; }
+.dvp__gauge.is-bad .dvp__fill { background: var(--rec); }
+.dvp__mark { position: absolute; top: -5px; bottom: -5px; width: 2px; margin-left: -1px; background: var(--paper-3); }
+.dvp__mark i { position: absolute; top: 20px; left: 50%; transform: translateX(-50%); font-size: 9.5px; font-style: normal; letter-spacing: 0.04em; text-transform: uppercase; white-space: nowrap; opacity: 0.7; }
+.dvp__mark.is-cost { background: var(--rec); }
+.dvp__mark.is-cost i { top: -18px; color: var(--rec); }
+.dvp__adv { margin-top: 4px; }
+.dvp__adv + .btn { width: 100%; margin-bottom: 10px; }
+.dvp__rates { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 6px; }
+.dvp__rates label { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 6px; align-items: center; font-size: 9.5px; letter-spacing: 0.08em; text-transform: uppercase; }
+.dvp__rates label span { grid-column: 1 / -1; opacity: 0.6; }
+.dvp__rates input { width: 100%; padding: 7px 8px; border: 1px dashed var(--line-2); background: var(--bg); text-align: right; font-size: 13px; }
+.dvp__rates i { font-style: normal; text-transform: none; opacity: 0.6; }
+
+/* Les échanges */
+.dvm { display: grid; gap: 8px; margin: 0 0 4px; padding: 0; list-style: none; max-height: 260px; overflow-y: auto; }
+.dvm li { padding: 9px 10px; border-left: 2px solid var(--line-2); background: var(--bg); }
+.dvm li.is-client { border-color: var(--rec); }
+.dvm__who { display: block; font-size: 10px; letter-spacing: 0.06em; text-transform: uppercase; opacity: 0.6; }
+.dvm li.is-client .dvm__who { color: var(--rec); opacity: 1; }
+.dvm__text { margin: 4px 0 0; font-size: 12px; line-height: 1.5; white-space: pre-line; overflow-wrap: anywhere; }
+
+/* Les factures */
 .dvi { display: grid; margin: 0 0 4px; padding: 0; list-style: none; border-top: 1px solid var(--line); }
 .dvi li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 10px; padding: 9px 0; border-bottom: 1px solid var(--line); font-size: 11.5px; }
 .dvi li.is-off { opacity: 0.5; }
@@ -887,10 +983,66 @@ a.link { color: inherit; }
 .dvi__amount { font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .dvi__acts { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 12px; }
 
-/* Clients */
+/* Clients et modèles */
 .dvc { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, 0.8fr) auto; align-items: center; gap: 8px 18px; padding: 14px 18px; background: var(--bg); }
 .dvc__info { font-size: 11.5px; opacity: 0.7; overflow-wrap: anywhere; }
+.dvc__wide { grid-column: span 2; }
 .dvc__acts { display: flex; gap: 12px; }
+
+/* Le catalogue (onglet) */
+.dvk {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 9em 8em 6.6em 5.6em 6.4em auto auto;
+  grid-template-areas: "main cat unit pu hours cost tools save" "main opts opts opts opts opts tools save";
+  gap: 8px 10px;
+  align-items: start;
+  padding: 12px;
+  background: var(--bg);
+}
+.dvk .btn { grid-area: save; align-self: start; padding: 9px 11px; }
+.dvk.is-dirty { box-shadow: inset 3px 0 0 var(--rec); }
+.dvk.is-off > :not(.dvl__opts):not(.dvl__tools):not(.btn) { opacity: 0.5; }
+.dvk__cat { grid-area: cat; }
+.dvk__cat input { text-align: left !important; }
+.dvk .dvl__hours { grid-area: hours; }
+.dvk .dvl__cost { grid-area: cost; }
+.dvk__sug { margin-left: auto; font-size: 11px; color: var(--rec); }
+
+/* Les tarifs */
+.prc { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 18px; align-items: start; }
+.prc__form { display: grid; gap: 14px; min-width: 0; }
+.prc__res { position: sticky; top: 16px; }
+.prc__rows { display: grid; gap: 6px; margin: 0 0 10px; }
+.prc__row { display: grid; grid-template-columns: minmax(0, 1fr) 7em auto 8.5em 28px; gap: 8px; align-items: center; }
+.prc__row--gear { grid-template-columns: minmax(0, 1fr) 7em auto 4em auto 28px; }
+.prc__row input, .prc__row select { width: 100%; padding: 8px 9px; border: 1px solid var(--line-2); border-radius: 0; background: var(--bg); font-size: 13px; }
+.prc__row input[inputmode] { text-align: right; font-variant-numeric: tabular-nums; }
+.prc__row i { font-style: normal; font-size: 11px; opacity: 0.6; white-space: nowrap; }
+.prc__row input:focus { outline: none; border-color: var(--paper-3); }
+.prc__sub { margin: 12px 0 0; padding-top: 10px; border-top: 1px solid var(--line); font-size: 12px; text-align: right; }
+.prc__sub b { font-size: 15px; font-variant-numeric: tabular-nums; }
+.prc__f span i { font-style: normal; text-transform: none; letter-spacing: 0; opacity: 0.55; }
+.prc__big { display: grid; gap: 2px; margin: 0 0 14px; }
+.prc__big span { font-size: 10px; letter-spacing: 0.08em; text-transform: uppercase; opacity: 0.6; }
+.prc__big b { font-size: 26px; font-weight: 800; font-stretch: 75%; line-height: 1; font-variant-numeric: tabular-nums; }
+.prc__big small { font-size: 11px; opacity: 0.55; }
+.prc__big.is-main b { font-size: 44px; color: var(--rec); }
+.prc__big.is-bad b { color: var(--rec); }
+.prc__pair { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.prc__bar { display: flex; height: 10px; margin: 14px 0 6px; background: var(--bg-3); overflow: hidden; }
+.prc__bar span { display: block; height: 100%; }
+.prc__bar .is-fixed, .prc__legend .is-fixed::before { background: var(--paper); }
+.prc__bar .is-gear, .prc__legend .is-gear::before { background: #f0b44c; }
+.prc__bar .is-pay, .prc__legend .is-pay::before { background: var(--rec); }
+.prc__legend { display: flex; flex-wrap: wrap; gap: 12px; margin: 0 0 14px; font-size: 10.5px; opacity: 0.75; }
+.prc__legend span::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 6px; vertical-align: 0; }
+.prc__sim { padding: 12px; border: 1px dashed var(--line-2); font-size: 12px; }
+.prc__sim label { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.prc__sim input { width: 4em; padding: 6px 8px; border: 1px solid var(--line-2); background: var(--bg); text-align: right; font-size: 13px; }
+.prc__simout { margin: 8px 0 0; line-height: 1.6; }
+.prc__simout b { font-variant-numeric: tabular-nums; }
+.prc__simout .is-neg { color: var(--rec); }
+.prc__simout .is-pos { color: var(--ok); }
 
 /* La fenêtre de question */
 .dva__fields { display: grid; gap: 0; }
@@ -899,22 +1051,38 @@ a.link { color: inherit; }
 .dva__check { display: flex; gap: 10px; align-items: flex-start; margin: 0 0 14px; font-size: 13px; line-height: 1.45; cursor: pointer; }
 .dva__check input { flex: none; width: 16px; height: 16px; margin: 2px 0 0; accent-color: var(--ink); }
 
-@media (max-width: 1080px) {
-  .dve { grid-template-columns: 1fr; }
-  .dve__side { position: static; }
+@media (max-width: 1180px) {
+  .dve, .prc { grid-template-columns: 1fr; }
+  .dve__side, .prc__res { position: static; max-height: none; }
   .dve.is-locked .dve__side { order: -1; }
-  .dv__kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .dv__kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .dvk { grid-template-columns: minmax(0, 1fr) 9em 8em 6.6em auto auto; grid-template-areas: "main cat unit pu tools save" "main hours cost opts tools save"; }
 }
 @media (max-width: 760px) {
+  .dv__kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .dvq { grid-template-columns: minmax(0, 1fr) auto; }
   .dvq__n { grid-column: 1 / -1; grid-auto-flow: column; justify-content: start; gap: 10px; }
   .dvq__st { grid-column: 1; }
   .dvq__amount { grid-column: 2; grid-row: 2 / span 2; }
-  .dve__grid, .dve__grid--3 { grid-template-columns: 1fr; }
+  .dve__grid, .dve__grid--3, .dve__grid--4 { grid-template-columns: 1fr; }
   .dve__span2 { grid-column: auto; }
-  .dvl, .dvk { grid-template-columns: repeat(3, minmax(0, 1fr)) auto; grid-template-areas: "main main main tools" "qty unit pu tools" "cost tot tot tools" "opts opts opts opts"; }
-  .dvk { grid-template-areas: "main main main tools" "unit pu cost tools" "opts opts save save"; }
+  .dvl {
+    grid-template-columns: 18px repeat(3, minmax(0, 1fr)) auto;
+    grid-template-areas: "grip main main main tools" "grip qty unit pu tools" "grip tot tot tot tools" "grip int int int int" "grip opts opts opts opts";
+  }
+  .dvl__tot { align-self: start; padding: 0; }
+  .dvs { grid-template-columns: 18px minmax(0, 1fr) auto; row-gap: 0; }
+  .dvs .dvl__grip { grid-column: 1; grid-row: 1 / span 2; }
+  .dvs .dvs__label { grid-column: 2; grid-row: 1; }
+  .dvs .dvl__tools { grid-column: 3; grid-row: 1; }
+  .dvs .dvs__sub { grid-column: 2; grid-row: 2; padding-left: 10px; }
+  .dvk { grid-template-columns: repeat(3, minmax(0, 1fr)) auto; grid-template-areas: "main main main tools" "cat unit pu tools" "hours cost cost tools" "opts opts save save"; }
   .dvc { grid-template-columns: 1fr; }
+  .dvc__wide { grid-column: auto; }
   .dv__search input { width: 100%; }
   .dv__search { flex: 1 1 100%; }
+  .prc__row { grid-template-columns: minmax(0, 1fr) 6em auto 28px; }
+  .prc__row select { grid-column: 1 / -2; }
+  .prc__row--gear { grid-template-columns: minmax(0, 1fr) auto 3.5em auto 28px; }
+  .prc__row--gear input:first-child { grid-column: 1 / -1; }
 }

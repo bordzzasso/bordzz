@@ -1123,6 +1123,9 @@ select * from (values
   ('Frais de déplacement', 'Aller-retour depuis Bordeaux', 'km', false, 100)
 ) as v(label, description, unit, optional, sort)
 where not exists (select 1 from public.catalog_items);
+-- Rubrique (Tournage, Post-production…) et temps de travail estimé par unité (interne, jamais montré au client)
+alter table public.catalog_items add column if not exists category text not null default '' check (length(category) <= 60);
+alter table public.catalog_items add column if not exists hours numeric(7, 2) check (hours is null or hours between 0 and 10000);
 
 -- Les devis
 create table if not exists public.quotes (
@@ -1170,6 +1173,11 @@ create table if not exists public.quotes (
   updated_at timestamptz not null default now()
 );
 create index if not exists quotes_status on public.quotes (status, created_at desc);
+-- L'estimation interne : coût d'une heure de travail et taux de vente au moment du devis (jamais montrés au client)
+alter table public.quotes add column if not exists cost_rate numeric(10, 2) check (cost_rate is null or cost_rate between 0 and 10000);
+alter table public.quotes add column if not exists sell_rate numeric(10, 2) check (sell_rate is null or sell_rate between 0 and 10000);
+-- Les échanges : demandes de modification du client, relances de l'équipe
+alter table public.quotes add column if not exists messages jsonb not null default '[]'::jsonb check (jsonb_typeof(messages) = 'array');
 
 -- Les factures (et les avoirs, qui annulent une facture)
 create table if not exists public.invoices (
@@ -1191,6 +1199,172 @@ create table if not exists public.invoices (
   created_by text not null default ''
 );
 create index if not exists invoices_quote on public.invoices (quote_id, issued_at);
+
+-- Les tarifs (outil interne de l'équipe) : ce que coûte une heure de travail à l'association, et le taux de vente.
+-- Le calcul se fait dans l'écran « Tarifs » de l'espace ; la base garde les réponses (model) et les taux obtenus.
+create table if not exists public.pricing (
+  id int primary key default 1 check (id = 1),
+  model jsonb not null default '{}'::jsonb check (jsonb_typeof(model) = 'object' and pg_column_size(model) < 100000),
+  cost_hour numeric(10, 2) check (cost_hour is null or cost_hour between 0 and 10000),
+  sell_hour numeric(10, 2) check (sell_hour is null or sell_hour between 0 and 10000),
+  hours_day numeric(4, 1) not null default 7 check (hours_day between 1 and 24),
+  frais_markup numeric(5, 2) not null default 0 check (frais_markup between 0 and 500),
+  round_to int not null default 5 check (round_to in (1, 5, 10, 50)),
+  updated_at timestamptz not null default now()
+);
+
+-- Les modèles de devis (aftermovie, clip…) : des lignes avec un temps estimé ; les prix viennent des tarifs
+create table if not exists public.quote_templates (
+  id uuid primary key default gen_random_uuid(),
+  name text not null check (length(name) between 1 and 120),
+  description text not null default '' check (length(description) <= 500),
+  data jsonb not null default '{}'::jsonb check (jsonb_typeof(data) = 'object' and pg_column_size(data) < 200000),
+  sort int not null default 0,
+  created_at timestamptz not null default now()
+);
+
+alter table public.pricing enable row level security;
+alter table public.quote_templates enable row level security;
+revoke all on public.pricing, public.quote_templates from anon, authenticated;
+grant select on public.pricing to authenticated;
+grant update (model, cost_hour, sell_hour, hours_day, frais_markup, round_to, updated_at) on public.pricing to authenticated;
+drop policy if exists pricing_team_read on public.pricing;
+create policy pricing_team_read on public.pricing for select to authenticated using (public.is_team());
+drop policy if exists pricing_team_update on public.pricing;
+create policy pricing_team_update on public.pricing for update to authenticated using (public.is_team()) with check (public.is_team());
+grant select, insert, update, delete on public.quote_templates to authenticated;
+drop policy if exists templates_team on public.quote_templates;
+create policy templates_team on public.quote_templates for all to authenticated using (public.is_team()) with check (public.is_team());
+
+-- Une seule fois : les tarifs vides, le catalogue enrichi (rubriques, temps), et cinq modèles de départ.
+-- Les temps sont des points de départ, à ajuster à votre façon de travailler.
+do $$
+begin
+  if exists (select 1 from public.pricing) then return; end if;
+  insert into public.pricing (id) values (1);
+
+  update public.catalog_items c set category = v.category, hours = coalesce(c.hours, v.hours)
+  from (values
+    ('Tournage', 'Tournage', 10::numeric), ('Tournage (demi-journée)', 'Tournage', 5), ('Captation complète du live', 'Tournage', 8),
+    ('Prises de vue au drone', 'Tournage', 3), ('Photos', 'Tournage', 6),
+    ('Montage aftermovie', 'Post-production', 16), ('Montage clip', 'Post-production', 20),
+    ('Teaser', 'Post-production', 4), ('Version verticale', 'Post-production', 3),
+    ('Frais de déplacement', 'Frais', null)
+  ) as v(label, category, hours)
+  where c.label = v.label and c.category = '';
+
+  insert into public.catalog_items (label, description, unit, optional, sort, category, hours)
+  select * from (values
+    ('Préparation et repérages', 'Échange sur vos attentes, repérage des lieux, planning', 'forfait', false, 2, 'Préparation', 4::numeric),
+    ('Écriture et découpage', 'Idées, découpage technique, liste des plans', 'forfait', false, 4, 'Préparation', 6),
+    ('Dérushage et sélection', 'Tri des images et du son', 'forfait', false, 32, 'Post-production', 4),
+    ('Étalonnage', 'Couleurs et ambiance de l''image', 'forfait', false, 44, 'Post-production', 3),
+    ('Mixage son', 'Voix, musique, ambiances', 'forfait', false, 46, 'Post-production', 2),
+    ('Habillage graphique', 'Titres, logos, textes à l''écran', 'forfait', false, 48, 'Post-production', 4),
+    ('Sous-titres', 'Incrustés, pour une lecture sans le son', 'vidéo', true, 62, 'Post-production', 1),
+    ('Export et livraison', 'Fichiers HD et formats réseaux, livrés en ligne', 'forfait', false, 66, 'Post-production', 1),
+    ('Licence musicale', 'Musique libre de droits pour la diffusion', 'pièce', false, 102, 'Frais', null),
+    ('Location de matériel', 'Selon les besoins du tournage', 'jour', false, 104, 'Frais', null),
+    ('Repas et hébergement', 'Pour les tournages loin de Bordeaux', 'forfait', false, 106, 'Frais', null)
+  ) as v(label, description, unit, optional, sort, category, hours)
+  where not exists (select 1 from public.catalog_items c where c.label = v.label);
+
+  insert into public.quote_templates (name, description, sort, data) values
+  ('Aftermovie de festival', 'Une journée de tournage, un film de 1 à 3 minutes. Teaser, vertical, photos et drone en options.', 10, $t${
+    "title": "Aftermovie",
+    "intro": "Bonjour,\nVoici notre proposition pour l'aftermovie de votre événement : une journée sur place, puis un film de 1 à 3 minutes qui donne envie d'y être.",
+    "notes": "Livraison du film sous 3 semaines après l'événement.",
+    "rounds_allowed": 2,
+    "lines": [
+      {"kind": "section", "label": "Préparation"},
+      {"label": "Préparation et repérages", "description": "Échange sur vos attentes, repérage des lieux, planning de tournage", "qty": 1, "unit": "forfait", "hours": 4},
+      {"kind": "section", "label": "Tournage"},
+      {"label": "Tournage", "description": "Un opérateur caméra sur place, matériel compris", "qty": 1, "unit": "jour", "hours": 10},
+      {"kind": "section", "label": "Post-production"},
+      {"label": "Dérushage et sélection", "qty": 1, "unit": "forfait", "hours": 4},
+      {"label": "Montage de l'aftermovie", "description": "Film de 1 à 3 minutes, tours de retours compris", "qty": 1, "unit": "forfait", "hours": 16},
+      {"label": "Étalonnage et mixage son", "qty": 1, "unit": "forfait", "hours": 4},
+      {"label": "Export et livraison", "description": "Fichiers HD et formats réseaux, livrés en ligne", "qty": 1, "unit": "forfait", "hours": 1},
+      {"kind": "section", "label": "Options"},
+      {"label": "Teaser", "description": "20 à 30 secondes pour annoncer le film", "qty": 1, "unit": "vidéo", "hours": 4, "optional": true},
+      {"label": "Version verticale", "description": "Format 9:16 pour Reels, TikTok, Shorts", "qty": 1, "unit": "vidéo", "hours": 3, "optional": true},
+      {"label": "Photos", "description": "Sélection retouchée", "qty": 1, "unit": "forfait", "hours": 6, "optional": true},
+      {"label": "Prises de vue au drone", "description": "Selon les autorisations de vol", "qty": 1, "unit": "forfait", "hours": 3, "optional": true}
+    ]}$t$::jsonb),
+  ('Clip musical', 'Écriture, une journée de tournage, montage et étalonnage. Effets, vertical et making-of en options.', 20, $t${
+    "title": "Clip",
+    "intro": "Bonjour,\nVoici notre proposition pour le clip : on construit l'idée ensemble, on tourne en une journée, puis on monte et on étalonne.",
+    "notes": "Livraison sous 4 semaines après le tournage.",
+    "rounds_allowed": 3,
+    "lines": [
+      {"kind": "section", "label": "Préparation"},
+      {"label": "Écriture et découpage", "description": "Idées, découpage technique, liste des plans", "qty": 1, "unit": "forfait", "hours": 6},
+      {"label": "Repérages et organisation", "qty": 1, "unit": "forfait", "hours": 4},
+      {"kind": "section", "label": "Tournage"},
+      {"label": "Tournage", "description": "Équipe de tournage, matériel image compris", "qty": 1, "unit": "jour", "hours": 12},
+      {"label": "Location de matériel", "description": "Lumière, optiques spécifiques… selon les besoins", "qty": 1, "unit": "forfait"},
+      {"kind": "section", "label": "Post-production"},
+      {"label": "Montage", "description": "Tours de retours compris", "qty": 1, "unit": "forfait", "hours": 16},
+      {"label": "Étalonnage", "qty": 1, "unit": "forfait", "hours": 6},
+      {"label": "Export et livraison", "qty": 1, "unit": "forfait", "hours": 1},
+      {"kind": "section", "label": "Options"},
+      {"label": "Effets visuels et habillage", "qty": 1, "unit": "forfait", "hours": 6, "optional": true},
+      {"label": "Version verticale (extrait)", "description": "Format 9:16 pour les réseaux", "qty": 1, "unit": "vidéo", "hours": 3, "optional": true},
+      {"label": "Making-of", "qty": 1, "unit": "vidéo", "hours": 8, "optional": true}
+    ]}$t$::jsonb),
+  ('Captation de concert', 'Tournage multicaméra du concert entier, son de la console, montage. Extraits réseaux en option.', 30, $t${
+    "title": "Captation",
+    "intro": "Bonjour,\nVoici notre proposition pour la captation du concert : plusieurs caméras, le son de la console, et un montage du concert entier.",
+    "notes": "Livraison sous 3 semaines après le concert.",
+    "rounds_allowed": 2,
+    "lines": [
+      {"kind": "section", "label": "Préparation"},
+      {"label": "Préparation technique", "description": "Échange avec la salle et l'ingé son, plan des caméras", "qty": 1, "unit": "forfait", "hours": 3},
+      {"kind": "section", "label": "Tournage"},
+      {"label": "Captation multicaméra", "description": "Deux opérateurs, trois caméras, son récupéré de la console", "qty": 1, "unit": "jour", "hours": 20},
+      {"kind": "section", "label": "Post-production"},
+      {"label": "Synchronisation et montage multicaméra", "qty": 1, "unit": "forfait", "hours": 10},
+      {"label": "Mixage son", "qty": 1, "unit": "forfait", "hours": 3},
+      {"label": "Étalonnage", "qty": 1, "unit": "forfait", "hours": 3},
+      {"label": "Export et livraison", "qty": 1, "unit": "forfait", "hours": 1},
+      {"kind": "section", "label": "Options"},
+      {"label": "Extraits pour les réseaux", "description": "Un morceau par vidéo, format vertical", "qty": 3, "unit": "vidéo", "hours": 2, "optional": true},
+      {"label": "Aftermovie du concert", "description": "1 à 2 minutes", "qty": 1, "unit": "vidéo", "hours": 10, "optional": true}
+    ]}$t$::jsonb),
+  ('Contenus réseaux sociaux', 'Une demi-journée de tournage, trois vidéos verticales sous-titrées.', 40, $t${
+    "title": "Vidéos pour les réseaux",
+    "intro": "Bonjour,\nVoici notre proposition pour vos contenus : une demi-journée de tournage, puis des vidéos verticales prêtes à publier.",
+    "notes": "Livraison sous 2 semaines après le tournage.",
+    "rounds_allowed": 2,
+    "lines": [
+      {"label": "Tournage", "description": "Un opérateur caméra, matériel compris", "qty": 1, "unit": "demi-journée", "hours": 5},
+      {"label": "Montage de vidéos verticales", "description": "Format 9:16, 15 à 60 secondes", "qty": 3, "unit": "vidéo", "hours": 3},
+      {"label": "Sous-titres", "description": "Incrustés, pour une lecture sans le son", "qty": 3, "unit": "vidéo", "hours": 0.5},
+      {"kind": "section", "label": "Options"},
+      {"label": "Vidéo supplémentaire", "qty": 1, "unit": "vidéo", "hours": 3, "optional": true},
+      {"label": "Miniatures et couvertures", "qty": 3, "unit": "pièce", "hours": 0.5, "optional": true}
+    ]}$t$::jsonb),
+  ('Vidéo de présentation', 'Interview et plans d''illustration en une journée, un film de 2 à 3 minutes habillé et sous-titré.', 50, $t${
+    "title": "Vidéo de présentation",
+    "intro": "Bonjour,\nVoici notre proposition pour votre vidéo de présentation : une interview, des images de vos activités, et un film de 2 à 3 minutes.",
+    "notes": "Livraison sous 3 semaines après le tournage.",
+    "rounds_allowed": 2,
+    "lines": [
+      {"kind": "section", "label": "Préparation"},
+      {"label": "Écriture et préparation de l'interview", "qty": 1, "unit": "forfait", "hours": 6},
+      {"kind": "section", "label": "Tournage"},
+      {"label": "Tournage de l'interview", "qty": 1, "unit": "demi-journée", "hours": 5},
+      {"label": "Plans d'illustration", "description": "Vos lieux, vos équipes, vos activités", "qty": 1, "unit": "demi-journée", "hours": 5},
+      {"kind": "section", "label": "Post-production"},
+      {"label": "Montage (2 à 3 minutes)", "description": "Tours de retours compris", "qty": 1, "unit": "forfait", "hours": 14},
+      {"label": "Habillage graphique et sous-titres", "qty": 1, "unit": "forfait", "hours": 4},
+      {"label": "Étalonnage et mixage son", "qty": 1, "unit": "forfait", "hours": 3},
+      {"label": "Export et livraison", "qty": 1, "unit": "forfait", "hours": 1},
+      {"kind": "section", "label": "Options"},
+      {"label": "Version courte (30 secondes)", "qty": 1, "unit": "vidéo", "hours": 3, "optional": true},
+      {"label": "Sous-titres en anglais", "qty": 1, "unit": "forfait", "hours": 2, "optional": true}
+    ]}$t$::jsonb);
+end $$;
 
 -- Chaque mail d'un devis est rattaché au devis (pour le voir et le renvoyer depuis sa fiche)
 alter table public.mail_log add column if not exists quote_id uuid references public.quotes(id) on delete set null;
@@ -1217,16 +1391,23 @@ declare
   q numeric;
   pr numeric;
   co numeric;
+  hr numeric;
   opt boolean;
 begin
   if p is null or jsonb_typeof(p) <> 'array' then return '[]'::jsonb; end if;
-  if jsonb_array_length(p) > 100 then raise exception 'Trop de lignes (100 au plus).'; end if;
+  if jsonb_array_length(p) > 150 then raise exception 'Trop de lignes (150 au plus).'; end if;
   for l in select * from jsonb_array_elements(p) loop
     if jsonb_typeof(l) <> 'object' or coalesce(trim(l ->> 'label'), '') = '' then continue; end if;
+    -- Un titre de partie (« Tournage », « Post-production »…) : pas de montant
+    if (l ->> 'kind') = 'section' then
+      res := res || jsonb_build_array(jsonb_build_object('kind', 'section', 'label', left(trim(l ->> 'label'), 200)));
+      continue;
+    end if;
     begin
       q := coalesce(nullif(trim(l ->> 'qty'), '')::numeric, 1);
       pr := coalesce(nullif(trim(l ->> 'unit_price'), '')::numeric, 0);
       co := nullif(trim(l ->> 'unit_cost'), '')::numeric;
+      hr := nullif(trim(l ->> 'hours'), '')::numeric;
     exception when others then
       raise exception 'Nombre illisible sur la ligne « % ».', left(l ->> 'label', 60);
     end;
@@ -1234,6 +1415,7 @@ begin
     if abs(pr) > 1000000 or (co is not null and (co < 0 or co > 1000000)) then
       raise exception 'Prix invalide sur la ligne « % ».', left(l ->> 'label', 60);
     end if;
+    if hr is not null and (hr < 0 or hr > 10000) then raise exception 'Temps invalide sur la ligne « % ».', left(l ->> 'label', 60); end if;
     opt := coalesce(l ->> 'optional' = 'true', false);
     res := res || jsonb_build_array(jsonb_build_object(
       'label', left(trim(l ->> 'label'), 300),
@@ -1242,6 +1424,7 @@ begin
       'unit', case when l ->> 'unit' in ('forfait', 'jour', 'demi-journée', 'heure', 'km', 'pièce', 'vidéo') then l ->> 'unit' else 'forfait' end,
       'unit_price', round(pr, 2),
       'unit_cost', round(co, 2),
+      'hours', round(hr, 2),
       'optional', opt,
       'included', case when opt then coalesce(l ->> 'included' = 'true', false) else true end
     ));
@@ -1249,23 +1432,30 @@ begin
   return res;
 end $$;
 
--- Les totaux d'un devis (les options non retenues ne comptent pas). Même calcul dans devis/devis-core.js.
-create or replace function public._quote_totals(p_lines jsonb, p_discount numeric, p_vat_mode text, p_vat_rate numeric, p_deposit numeric)
+-- Les totaux d'un devis (les options non retenues ne comptent pas). Même calcul dans devis/devis.js (client) et espace/espace.js (équipe).
+drop function if exists public._quote_totals(jsonb, numeric, text, numeric, numeric);
+create or replace function public._quote_totals(p_lines jsonb, p_discount numeric, p_vat_mode text, p_vat_rate numeric, p_deposit numeric,
+  p_cost_rate numeric default null)
 returns jsonb
 language plpgsql immutable as $$
 declare
   l jsonb;
   sub numeric := 0;
   opt numeric := 0;
-  cost numeric := 0;
+  direct numeric := 0;
+  hrs numeric := 0;
   has_cost boolean := false;
+  has_hours boolean := false;
   line numeric;
   disc numeric;
   net numeric;
   vat numeric;
   total numeric;
+  ctime numeric := 0;
+  known boolean;
 begin
   for l in select * from jsonb_array_elements(coalesce(p_lines, '[]'::jsonb)) loop
+    if (l ->> 'kind') = 'section' then continue; end if;
     line := round((l ->> 'qty')::numeric * (l ->> 'unit_price')::numeric, 2);
     if (l ->> 'optional') = 'true' and (l ->> 'included') is distinct from 'true' then
       opt := opt + line;
@@ -1273,20 +1463,31 @@ begin
     end if;
     sub := sub + line;
     if l ->> 'unit_cost' is not null then
-      cost := cost + round((l ->> 'qty')::numeric * (l ->> 'unit_cost')::numeric, 2);
+      direct := direct + round((l ->> 'qty')::numeric * (l ->> 'unit_cost')::numeric, 2);
       has_cost := true;
+    end if;
+    if l ->> 'hours' is not null then
+      hrs := hrs + (l ->> 'qty')::numeric * (l ->> 'hours')::numeric;
+      has_hours := true;
     end if;
   end loop;
   disc := round(sub * coalesce(p_discount, 0) / 100, 2);
   net := sub - disc;
   vat := case when p_vat_mode = 'assujetti' then round(net * coalesce(p_vat_rate, 0) / 100, 2) else 0 end;
   total := net + vat;
+  if has_hours and p_cost_rate is not null then ctime := round(hrs * p_cost_rate, 2); end if;
+  known := has_cost or (has_hours and p_cost_rate is not null);
   return jsonb_build_object(
     'subtotal', sub, 'discount', disc, 'net', net, 'vat', vat, 'total', total,
     'deposit', round(total * coalesce(p_deposit, 0) / 100, 2),
     'options_left', opt,
-    'cost', case when has_cost then cost end,
-    'margin', case when has_cost then net - cost end
+    -- Interne : temps estimé, coût de revient (frais + temps), marge, et ce que le devis paie de l'heure
+    'hours', case when has_hours then round(hrs, 2) end,
+    'cost_direct', case when has_cost then direct end,
+    'cost_time', case when has_hours and p_cost_rate is not null then ctime end,
+    'cost', case when known then direct + ctime end,
+    'margin', case when known then net - direct - ctime end,
+    'hour_rate', case when has_hours and hrs > 0 then round((net - direct) / hrs, 2) end
   );
 end $$;
 
@@ -1312,11 +1513,23 @@ language sql stable security definer set search_path = public as $$
   from public.org_settings where id = 1
 $$;
 
+-- Les lignes et les totaux tels que le client les voit : jamais le temps, les coûts ni la marge
+create or replace function public._lines_public(p jsonb) returns jsonb
+language sql immutable as $$
+  select coalesce(jsonb_agg(x - 'unit_cost' - 'hours' order by o), '[]'::jsonb)
+  from jsonb_array_elements(coalesce(p, '[]'::jsonb)) with ordinality as t(x, o)
+$$;
+create or replace function public._totals_public(t jsonb) returns jsonb
+language sql immutable as $$
+  select jsonb_build_object('subtotal', t -> 'subtotal', 'discount', t -> 'discount', 'net', t -> 'net', 'vat', t -> 'vat',
+    'total', t -> 'total', 'deposit', t -> 'deposit', 'options_left', t -> 'options_left')
+$$;
+
 -- Ce que le client voit d'un devis (pour savoir si une modification en fait une nouvelle révision)
 create or replace function public._quote_content(q public.quotes) returns jsonb
 language sql immutable as $$
   select jsonb_build_object('c', q.client, 't', q.title, 'ed', q.event_date, 'ep', q.event_place, 'i', q.intro,
-    'l', (select coalesce(jsonb_agg(x - 'unit_cost'), '[]'::jsonb) from jsonb_array_elements(q.lines) x),
+    'l', public._lines_public(q.lines),
     'd', q.discount_pct, 'dl', q.discount_label, 'dp', q.deposit_pct, 'v', q.vat_mode, 'vr', q.vat_rate,
     'r', q.rounds_allowed, 'vu', q.valid_until, 'n', q.notes)
 $$;
@@ -1414,6 +1627,8 @@ begin
     n.rounds_allowed := coalesce(nullif(p ->> 'rounds_allowed', '')::int, q.rounds_allowed, 2);
     n.auto_project := coalesce(p ->> 'auto_project', 'true') <> 'false';
     n.valid_until := coalesce(nullif(p ->> 'valid_until', '')::date, q.valid_until, public._today() + st.validity_days);
+    n.cost_rate := coalesce(nullif(p ->> 'cost_rate', '')::numeric, q.cost_rate, (select cost_hour from public.pricing where id = 1));
+    n.sell_rate := coalesce(nullif(p ->> 'sell_rate', '')::numeric, q.sell_rate, (select sell_hour from public.pricing where id = 1));
   exception when invalid_datetime_format or datetime_field_overflow or invalid_text_representation or numeric_value_out_of_range then
     raise exception 'Une date ou un nombre du devis est illisible.';
   end;
@@ -1422,15 +1637,19 @@ begin
   end if;
   if n.rounds_allowed not between 0 and 20 then raise exception 'Tours de retours : entre 0 et 20.'; end if;
   if n.vat_mode not in ('franchise', 'assujetti') then raise exception 'Régime de TVA inconnu.'; end if;
+  if coalesce(n.cost_rate, 0) not between 0 and 10000 or coalesce(n.sell_rate, 0) not between 0 and 10000 then
+    raise exception 'Taux horaire invalide.';
+  end if;
   n.lines := public._clean_lines(p -> 'lines');
-  n.totals := public._quote_totals(n.lines, n.discount_pct, n.vat_mode, n.vat_rate, n.deposit_pct);
+  n.totals := public._quote_totals(n.lines, n.discount_pct, n.vat_mode, n.vat_rate, n.deposit_pct, n.cost_rate);
 
   if qid is null then
     insert into public.quotes (number, status, client_id, client, title, event_date, event_place, intro, lines, discount_pct, discount_label,
-      deposit_pct, vat_mode, vat_rate, rounds_allowed, auto_project, valid_until, notes, internal_notes, totals, public_token, created_by)
+      deposit_pct, vat_mode, vat_rate, rounds_allowed, auto_project, valid_until, notes, internal_notes, totals, cost_rate, sell_rate,
+      public_token, created_by)
     values (public._next_number('D'), 'draft', cid, n.client, n.title, n.event_date, n.event_place, n.intro, n.lines, n.discount_pct,
       n.discount_label, n.deposit_pct, n.vat_mode, n.vat_rate, n.rounds_allowed, n.auto_project, n.valid_until, n.notes, n.internal_notes,
-      n.totals, encode(extensions.gen_random_bytes(24), 'hex'), public.my_name(null))
+      n.totals, n.cost_rate, n.sell_rate, encode(extensions.gen_random_bytes(24), 'hex'), public.my_name(null))
     returning id into qid;
     return qid;
   end if;
@@ -1441,6 +1660,7 @@ begin
     lines = n.lines, discount_pct = n.discount_pct, discount_label = n.discount_label, deposit_pct = n.deposit_pct,
     vat_mode = n.vat_mode, vat_rate = n.vat_rate, rounds_allowed = n.rounds_allowed, auto_project = n.auto_project,
     valid_until = n.valid_until, notes = n.notes, internal_notes = n.internal_notes, totals = n.totals,
+    cost_rate = n.cost_rate, sell_rate = n.sell_rate,
     revision = q.revision + case when q.status <> 'draft' and public._quote_content(q) is distinct from public._quote_content(n) then 1 else 0 end,
     -- Prolonger un devis expiré le remet en circulation
     status = case when q.status = 'expired' and n.valid_until >= public._today()
@@ -1521,6 +1741,24 @@ begin
         || case when coalesce(q.refused_reason, '') <> '' then public._p('<b>Raison donnée&nbsp;:</b> ' || public._esc(q.refused_reason)) else '' end,
       'Ouvrir le devis', 'https://bordzz.fr/espace/?devis=' || q.id, foot_team);
 
+  elsif p_kind = 'quote_message' then
+    perform public._send_mails('quote_message', null, crew,
+      'Devis ' || q.number || ' : demande du client', 'Demande du client', t,
+      public._p('<b>' || who || '</b>' || case when coalesce(q.client ->> 'email', '') <> '' then ' (' || public._esc(q.client ->> 'email') || ')' else '' end
+           || ' a écrit au sujet du devis <b>' || q.number || '</b>&nbsp;:')
+        || public._alert(replace(public._esc(q.messages -> -1 ->> 'text'), E'\n', '<br>'))
+        || public._p('Répondez-lui, puis modifiez le devis si besoin&nbsp;: il verra la nouvelle version au même lien.'),
+      'Ouvrir le devis', 'https://bordzz.fr/espace/?devis=' || q.id, foot_team);
+
+  elsif p_kind = 'quote_remind' then
+    perform public._send_mails('quote_remind', null, client_to,
+      'Devis ' || q.number || ' · ' || coalesce(nullif(q.title, ''), org ->> 'name'),
+      'Devis ' || q.number, t,
+      public._p(replace(public._esc(q.messages -> -1 ->> 'text'), E'\n', '<br>'))
+        || public._p('Le devis (' || public._eur((q.totals ->> 'total')::numeric) || ttc || ') est valable jusqu''au '
+           || to_char(q.valid_until, 'DD/MM/YYYY') || '.'),
+      'Voir le devis', link, foot_client);
+
   elsif p_kind = 'invoice' then
     select * into inv from public.invoices where id = p_inv;
     if not found then return; end if;
@@ -1600,14 +1838,15 @@ begin
   if not found then raise exception 'Devis introuvable.'; end if;
   select * into st from public.org_settings where id = 1;
   -- Les options reprennent leur état « non cochée »
-  select coalesce(jsonb_agg(case when (l ->> 'optional') = 'true' then l || '{"included": false}'::jsonb else l end), '[]'::jsonb)
-    into v_lines from jsonb_array_elements(q.lines) l;
+  select coalesce(jsonb_agg(case when (l ->> 'optional') = 'true' then l || '{"included": false}'::jsonb else l end order by o), '[]'::jsonb)
+    into v_lines from jsonb_array_elements(q.lines) with ordinality as x(l, o);
   insert into public.quotes (number, status, client_id, client, title, event_date, event_place, intro, lines, discount_pct, discount_label,
-    deposit_pct, vat_mode, vat_rate, rounds_allowed, auto_project, valid_until, notes, internal_notes, totals, public_token, created_by)
+    deposit_pct, vat_mode, vat_rate, rounds_allowed, auto_project, valid_until, notes, internal_notes, totals, cost_rate, sell_rate,
+    public_token, created_by)
   values (public._next_number('D'), 'draft', q.client_id, q.client, q.title, null, q.event_place, q.intro, v_lines, q.discount_pct,
     q.discount_label, q.deposit_pct, q.vat_mode, q.vat_rate, q.rounds_allowed, q.auto_project, public._today() + st.validity_days, q.notes,
     left('Copie de ' || q.number || case when q.internal_notes <> '' then E'\n' || q.internal_notes else '' end, 4000),
-    public._quote_totals(v_lines, q.discount_pct, q.vat_mode, q.vat_rate, q.deposit_pct),
+    public._quote_totals(v_lines, q.discount_pct, q.vat_mode, q.vat_rate, q.deposit_pct, q.cost_rate), q.cost_rate, q.sell_rate,
     encode(extensions.gen_random_bytes(24), 'hex'), public.my_name(null))
   returning id into nid;
   return nid;
@@ -1652,7 +1891,7 @@ begin
       case when (l ->> 'optional') = 'true' then i = any (coalesce(p_chosen, '{}')) else true end));
     i := i + 1;
   end loop;
-  v_totals := public._quote_totals(v_lines, q.discount_pct, q.vat_mode, q.vat_rate, q.deposit_pct);
+  v_totals := public._quote_totals(v_lines, q.discount_pct, q.vat_mode, q.vat_rate, q.deposit_pct, q.cost_rate);
   -- La preuve de l'accord : adresse IP et navigateur (en-têtes transmis par Supabase)
   begin
     h := nullif(current_setting('request.headers', true), '')::jsonb;
@@ -1799,11 +2038,11 @@ begin
       'client', q.client - 'email' - 'phone',
       'title', q.title, 'event_date', q.event_date, 'event_place', q.event_place,
       'quote_number', q.number, 'accepted_at', q.accepted_at, 'accepted_name', q.accepted_name,
-      'lines', (select coalesce(jsonb_agg(l - 'unit_cost'), '[]'::jsonb) from jsonb_array_elements(q.lines) l
-                where (l ->> 'optional') <> 'true' or (l ->> 'included') = 'true'),
+      'lines', public._lines_public((select coalesce(jsonb_agg(l order by o), '[]'::jsonb) from jsonb_array_elements(q.lines) with ordinality as x(l, o)
+                where coalesce(l ->> 'optional', 'false') <> 'true' or (l ->> 'included') = 'true')),
       'discount_pct', q.discount_pct, 'discount_label', q.discount_label,
       'vat_mode', q.vat_mode, 'vat_rate', q.vat_rate, 'deposit_pct', q.deposit_pct,
-      'totals', q.totals - 'cost' - 'margin' - 'options_left',
+      'totals', public._totals_public(q.totals) - 'options_left',
       'deposits', case when v_kind = 'solde' then deps else '[]'::jsonb end),
     public.my_name(null))
   returning id into iid;
@@ -1892,11 +2131,13 @@ begin
     'event_place', q.event_place, 'intro', q.intro, 'notes', q.notes, 'rounds_allowed', q.rounds_allowed,
     'valid_until', q.valid_until, 'date', coalesce(q.sent_at, q.created_at),
     'client', q.client - 'email' - 'phone',
-    'lines', (select coalesce(jsonb_agg(l - 'unit_cost'), '[]'::jsonb) from jsonb_array_elements(q.lines) l),
+    'lines', public._lines_public(q.lines),
     'discount_pct', q.discount_pct, 'discount_label', q.discount_label, 'deposit_pct', q.deposit_pct,
     'vat_mode', q.vat_mode, 'vat_rate', q.vat_rate,
-    'totals', q.totals - 'cost' - 'margin',
+    'totals', public._totals_public(q.totals),
     'accepted_at', q.accepted_at, 'accepted_name', q.accepted_name, 'refused_at', q.refused_at,
+    'requests', (select coalesce(jsonb_agg(jsonb_build_object('at', m -> 'at', 'text', m ->> 'text') order by o), '[]'::jsonb)
+                 from jsonb_array_elements(q.messages) with ordinality as x(m, o) where m ->> 'from' = 'client'),
     'org', coalesce(q.org_snapshot, public._org_public()),
     'invoices', inv
   );
@@ -1962,6 +2203,51 @@ begin
   return public._quote_public_view(q);
 end $$;
 
+-- Le client demande une modification depuis la page du devis (l'équipe reçoit un mail)
+create or replace function public.quote_message(p_token text, p_text text) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare
+  q public.quotes%rowtype;
+  t text := left(trim(coalesce(p_text, '')), 2000);
+begin
+  if coalesce(p_token, '') !~ '^[0-9a-f]{48}$' then raise exception 'Lien invalide.'; end if;
+  if length(t) < 3 then raise exception 'Écrivez votre demande.'; end if;
+  select * into q from public.quotes where public_token = p_token for update;
+  if not found or q.status not in ('sent', 'viewed', 'expired') then
+    raise exception 'Ce devis ne reçoit plus de demandes : écrivez-nous directement par mail.';
+  end if;
+  if (select count(*) from jsonb_array_elements(q.messages) m where m ->> 'from' = 'client') >= 20 then
+    raise exception 'Beaucoup de messages sur ce devis : écrivez-nous directement par mail.';
+  end if;
+  if exists (select 1 from jsonb_array_elements(q.messages) m where m ->> 'from' = 'client' and (m ->> 'at')::timestamptz > now() - interval '1 minute') then
+    raise exception 'Message déjà envoyé : patientez une minute avant d''en envoyer un autre.';
+  end if;
+  update public.quotes set messages = messages || jsonb_build_array(jsonb_build_object('at', now(), 'from', 'client', 'text', t)), updated_at = now()
+    where id = q.id;
+  perform public._notify_quote('quote_message', q.id);
+  return jsonb_build_object('ok', true);
+end $$;
+
+-- L'équipe relance le client (un mail avec son message et le lien du devis)
+create or replace function public.quote_remind(p_id uuid, p_text text) returns void
+language plpgsql security definer set search_path = public as $$
+declare
+  q public.quotes%rowtype;
+  t text := left(trim(coalesce(p_text, '')), 3000);
+begin
+  if not public.is_team() then raise exception 'Réservé à l''équipe BORDZZ.'; end if;
+  select * into q from public.quotes where id = p_id for update;
+  if not found then raise exception 'Devis introuvable.'; end if;
+  if q.status not in ('sent', 'viewed') then raise exception 'On ne relance qu''un devis envoyé, en attente de réponse.'; end if;
+  if coalesce(q.client ->> 'email', '') = '' then raise exception 'Le devis n''a pas d''email client.'; end if;
+  if q.valid_until < public._today() then raise exception 'Le devis a expiré : prolongez-le avant de relancer.'; end if;
+  if length(t) < 3 then raise exception 'Écrivez le message de relance.'; end if;
+  update public.quotes set reminded_at = now(), updated_at = now(),
+    messages = messages || jsonb_build_array(jsonb_build_object('at', now(), 'from', 'team', 'by', public.my_name(null), 'text', t))
+  where id = p_id;
+  perform public._notify_quote('quote_remind', p_id);
+end $$;
+
 -- Chaque matin : les devis périmés passent « expirés », et l'équipe reçoit la liste de ce qu'il faut relancer
 -- (devis sans réponse depuis 7 jours, factures en retard). Une fois par semaine au plus pour chaque document.
 create or replace function public.quotes_daily() returns int
@@ -2006,17 +2292,22 @@ end $$;
 
 revoke execute on function public._today(), public._eur(numeric), public._clean_lines(jsonb), public._next_number(text), public._org_public(),
   public._quote_content(public.quotes), public._notify_quote(text, uuid, uuid), public._quote_refresh(uuid),
-  public._quote_accept(uuid, text, int[], text), public._quote_public_view(public.quotes), public.quotes_daily()
+  public._quote_accept(uuid, text, int[], text), public._quote_public_view(public.quotes), public.quotes_daily(),
+  public._lines_public(jsonb), public._totals_public(jsonb)
   from public, anon, authenticated;
+revoke execute on function public.quote_remind(uuid, text) from public, anon;
+grant execute on function public.quote_remind(uuid, text) to authenticated;
+revoke execute on function public.quote_message(text, text) from public;
+grant execute on function public.quote_message(text, text) to anon, authenticated;
 revoke execute on function public.quote_save(jsonb), public.quote_send(uuid), public.quote_mark_sent(uuid), public.quote_duplicate(uuid),
   public.quote_mark_accepted(uuid, text), public.quote_set_status(uuid, text), public.invoice_create(uuid, text, boolean),
   public.invoice_send(uuid), public.invoice_set_paid(uuid, boolean, text, date), public.invoice_cancel(uuid, text),
-  public._quote_totals(jsonb, numeric, text, numeric, numeric)
+  public._quote_totals(jsonb, numeric, text, numeric, numeric, numeric)
   from public, anon;
 grant execute on function public.quote_save(jsonb), public.quote_send(uuid), public.quote_mark_sent(uuid), public.quote_duplicate(uuid),
   public.quote_mark_accepted(uuid, text), public.quote_set_status(uuid, text), public.invoice_create(uuid, text, boolean),
   public.invoice_send(uuid), public.invoice_set_paid(uuid, boolean, text, date), public.invoice_cancel(uuid, text),
-  public._quote_totals(jsonb, numeric, text, numeric, numeric)
+  public._quote_totals(jsonb, numeric, text, numeric, numeric, numeric)
   to authenticated;
 -- Le lien secret du client : lire, accepter, refuser (sans compte)
 revoke execute on function public.quote_public(text, boolean), public.quote_accept(text, text, jsonb), public.quote_refuse(text, text) from public;

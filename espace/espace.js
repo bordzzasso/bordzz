@@ -2776,12 +2776,17 @@
 
   /* ======================================================================
      DEVIS ET FACTURES (équipe)
-     La liste et ses chiffres, la fiche d'un devis (lignes, options, marge
-     cachée, envoi, accord, factures, avoirs), le carnet des clients, le
-     catalogue et les réglages. Toutes les règles (numérotation sans trou,
-     devis figé une fois accepté, factures jamais modifiées) sont dans la
-     base : voir supabase/schema.sql, partie « DEVIS ET FACTURES ».
-     La page vue par le client est devis/index.html (même calcul des totaux).
+     - Devis : la liste et ses chiffres ; la fiche d'un devis (titres de
+       partie, options, temps et frais réels par ligne, prix conseillés,
+       rentabilité, aperçu en direct, enregistrement automatique, envoi,
+       relance, accord, factures, avoirs) ;
+     - Modèles : partir d'un aftermovie, d'un clip… (temps estimés) ;
+     - Tarifs : ce que coûte une heure de travail, et le taux à vendre ;
+     - Clients, catalogue, réglages.
+     Les règles (numérotation sans trou, devis figé une fois accepté,
+     factures jamais modifiées) sont dans la base : supabase/schema.sql,
+     partie « DEVIS ET FACTURES ». La page du client est devis/index.html
+     (même calcul des totaux).
      ====================================================================== */
   const DV_UNITS = ['forfait', 'jour', 'demi-journée', 'heure', 'km', 'pièce', 'vidéo'];
   const DV_STATUS = {
@@ -2791,16 +2796,70 @@
   const DV_KIND = { acompte: 'Facture d\'acompte', solde: 'Facture de solde', totale: 'Facture', avoir: 'Avoir' };
   const DV_EDITABLE = ['draft', 'sent', 'viewed', 'expired'];
   const DV_EUR = new Intl.NumberFormat('fr-FR', { style: 'currency', currency: 'EUR' });
+  const DV_EUR0 = new Intl.NumberFormat('fr-FR', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 });
   const eur = (x) => DV_EUR.format(Number(x || 0));
+  const eur0 = (x) => DV_EUR0.format(Number(x || 0));
   const dvR2 = (x) => (x < 0 ? -1 : 1) * Math.round(Math.abs(x) * 100 + 1e-6) / 100;
-  // « 1 200,50 » ou « 1200.5 » → 1200.5 ; vide → null
+
+  // Un petit calcul dans les champs : « 2*450 », « 1200/3 », « (8+4)*2 » (sans eval)
+  function dvCalc(src) {
+    let i = 0;
+    const num = () => {
+      const m = /^\d*\.?\d+/.exec(src.slice(i));
+      if (!m) throw new Error('nombre');
+      i += m[0].length;
+      return Number(m[0]);
+    };
+    const factor = () => {
+      if (src[i] === '-') { i += 1; return -factor(); }
+      if (src[i] === '+') { i += 1; return factor(); }
+      if (src[i] === '(') {
+        i += 1;
+        const v = expr();
+        if (src[i] !== ')') throw new Error('parenthèse');
+        i += 1;
+        return v;
+      }
+      return num();
+    };
+    const term = () => {
+      let v = factor();
+      while (src[i] === '*' || src[i] === '/') {
+        const op = src[i];
+        i += 1;
+        const r = factor();
+        v = op === '*' ? v * r : v / r;
+      }
+      return v;
+    };
+    function expr() {
+      let v = term();
+      while (src[i] === '+' || src[i] === '-') {
+        const op = src[i];
+        i += 1;
+        const r = term();
+        v = op === '+' ? v + r : v - r;
+      }
+      return v;
+    }
+    try {
+      const v = expr();
+      return i === src.length && Number.isFinite(v) ? v : NaN;
+    } catch (e) {
+      return NaN;
+    }
+  }
+  // « 1 200,50 », « 1200.5 », « 2*450 » → nombre ; vide → null ; illisible → NaN
   const dvNum = (s) => {
-    const t = String(s === null || s === undefined ? '' : s).replace(/[\s  €]/g, '').replace(',', '.');
+    const t = String(s === null || s === undefined ? '' : s).replace(/[\s  €]/g, '').replace(/,/g, '.').replace(/[x×]/g, '*');
     if (t === '') return null;
-    const n = Number(t);
-    return Number.isFinite(n) ? n : NaN;
+    if (/^[-+]?\d*\.?\d+$/.test(t)) return Number(t);
+    if (/^[\d.+\-*/()]+$/.test(t)) return dvCalc(t);
+    return NaN;
   };
-  const dvNumTxt = (n) => (n === null || n === undefined || n === '' ? '' : String(n).replace('.', ','));
+  const dvIsCalc = (s) => /[+*/x×()]|\d\s*-/.test(String(s || '').trim().replace(/^[-+]/, ''));
+  const numOr = (s, d) => { const v = dvNum(s); return v === null || Number.isNaN(v) ? d : v; };
+  const dvNumTxt = (n) => (n === null || n === undefined || n === '' ? '' : String(typeof n === 'string' && /^-?\d+(\.\d+)?$/.test(n) ? Number(n) : n).replace('.', ','));
   const dvToday = () => {
     const d = new Date();
     return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -2813,31 +2872,64 @@
   const dvDate = (s) => (s ? new Date(String(s).length === 10 ? `${s}T12:00:00` : s).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' }) : '—');
   const dvWhen = (s) => (s ? `${dvDate(s)} à ${hour(s)}` : '—');
   const dvPct = (x) => `${Number(x || 0).toLocaleString('fr-FR', { maximumFractionDigits: 2 })} %`;
+  const dvHours = (h) => `${Number(h || 0).toLocaleString('fr-FR', { maximumFractionDigits: 1 })} h`;
+  const dvAgo = (ms) => {
+    const m = Math.round((Date.now() - ms) / 60000);
+    if (m < 2) return 'à l\'instant';
+    if (m < 60) return `il y a ${m} min`;
+    if (m < 48 * 60) return `il y a ${Math.round(m / 60)} h`;
+    return `il y a ${Math.round(m / 1440)} jours`;
+  };
 
-  // Les totaux : même calcul que la base (_quote_totals) et que la page du client
+  // Les totaux : même calcul que la base (_quote_totals) et que la page du client.
+  // v.cost_rate : ce que coûte une heure de travail (interne) ; les titres de partie ne comptent pas.
   function dvTotals(lines, v) {
     let sub = 0;
     let opt = 0;
-    let cost = 0;
+    let direct = 0;
+    let hrs = 0;
     let hasCost = false;
+    let hasHours = false;
     for (const l of lines) {
-      const q = dvNum(l.qty);
-      const p = dvNum(l.unit_price);
-      const line = dvR2((Number.isFinite(q) && q !== null ? q : 1) * (Number.isFinite(p) && p !== null ? p : 0));
+      if (l.kind === 'section') continue;
+      const q = numOr(l.qty, 1);
+      const line = dvR2(q * numOr(l.unit_price, 0));
       if (l.optional && !l.included) { opt += line; continue; }
       sub += line;
       const c = dvNum(l.unit_cost);
-      if (c !== null && Number.isFinite(c)) { cost += dvR2((q === null ? 1 : q) * c); hasCost = true; }
+      if (c !== null && !Number.isNaN(c)) { direct += dvR2(q * c); hasCost = true; }
+      const h = dvNum(l.hours);
+      if (h !== null && !Number.isNaN(h)) { hrs += q * h; hasHours = true; }
     }
     sub = dvR2(sub);
-    const discount = dvR2((sub * Number(dvNum(v.discount_pct) || 0)) / 100);
+    const discount = dvR2((sub * numOr(v.discount_pct, 0)) / 100);
     const net = dvR2(sub - discount);
-    const vat = v.vat_mode === 'assujetti' ? dvR2((net * Number(dvNum(v.vat_rate) || 0)) / 100) : 0;
+    const vat = v.vat_mode === 'assujetti' ? dvR2((net * numOr(v.vat_rate, 0)) / 100) : 0;
     const total = dvR2(net + vat);
+    const rate = dvNum(v.cost_rate);
+    const rateOk = rate !== null && !Number.isNaN(rate);
+    const ctime = hasHours && rateOk ? dvR2(hrs * rate) : 0;
+    const known = hasCost || (hasHours && rateOk);
     return {
-      subtotal: sub, discount, net, vat, total, deposit: dvR2((total * Number(dvNum(v.deposit_pct) || 0)) / 100),
-      options_left: dvR2(opt), cost: hasCost ? dvR2(cost) : null, margin: hasCost ? dvR2(net - cost) : null,
+      subtotal: sub, discount, net, vat, total, deposit: dvR2((total * numOr(v.deposit_pct, 0)) / 100), options_left: dvR2(opt),
+      hours: hasHours ? dvR2(hrs) : null, cost_direct: hasCost ? dvR2(direct) : null, cost_time: hasHours && rateOk ? ctime : null,
+      cost: known ? dvR2(direct + ctime) : null, margin: known ? dvR2(net - direct - ctime) : null,
+      hour_rate: hasHours && hrs > 0 ? dvR2((net - direct) / hrs) : null,
     };
+  }
+
+  // Prix unitaire conseillé : temps × taux de vente + frais (majorés), arrondi au-delà de 50 €
+  function dvSuggest(l, r) {
+    if (!l || l.kind === 'section') return null;
+    const h = dvNum(l.hours);
+    const c = dvNum(l.unit_cost);
+    const hOk = h !== null && !Number.isNaN(h) && h > 0;
+    const cOk = c !== null && !Number.isNaN(c) && c > 0;
+    if (!hOk && !cOk) return null;
+    if (hOk && !(r.sell > 0)) return null;
+    const unit = (hOk ? h * r.sell : 0) + (cOk ? c * (1 + (r.markup || 0) / 100) : 0);
+    if (unit >= 50 && r.roundTo > 1) return Math.max(r.roundTo, Math.round(unit / r.roundTo) * r.roundTo);
+    return dvR2(unit);
   }
 
   // Petit constructeur d'éléments (le texte n'est jamais interprété comme du HTML)
@@ -2858,18 +2950,67 @@
     return e;
   }
 
+  // Remplace le contenu d'un élément ; ignore les morceaux vides (sinon « null » s'écrirait en toutes lettres)
+  const put = (el, ...kids) => el.replaceChildren(...kids.flat(3).filter((k) => k !== null && k !== undefined && k !== false && k !== ''));
+
+  /* ---------- Le calcul des tarifs (onglet « Tarifs ») ---------- */
+  const PR_DEFAULT = {
+    fixed: [
+      { label: 'Assurance (responsabilité civile, matériel)', amount: '', per: 'an' },
+      { label: 'Logiciels et abonnements (montage, musique, stockage)', amount: '', per: 'mois' },
+      { label: 'Banque', amount: '', per: 'mois' },
+      { label: 'Site, nom de domaine, mails', amount: '', per: 'an' },
+      { label: 'Téléphone et internet', amount: '', per: 'mois' },
+      { label: 'Comptabilité, adhésions', amount: '', per: 'an' },
+      { label: 'Petit matériel, consommables, réparations', amount: '', per: 'an' },
+    ],
+    gear: [
+      { label: 'Caméras', price: '', years: '4' },
+      { label: 'Optiques', price: '', years: '6' },
+      { label: 'Son (micros, enregistreur)', price: '', years: '5' },
+      { label: 'Lumière', price: '', years: '5' },
+      { label: 'Drone', price: '', years: '3' },
+      { label: 'Ordinateurs de montage', price: '', years: '4' },
+      { label: 'Disques et stockage', price: '', years: '3' },
+    ],
+    people: '4', pay_month: '', pay_months: '12', social_pct: '0',
+    days_year: '120', hours_day: '7', billable_pct: '50',
+    margin_pct: '15', frais_markup: '0', round_to: '5', sell_override: '',
+  };
+  const prModel = (m) => ({ ...JSON.parse(JSON.stringify(PR_DEFAULT)), ...(m && typeof m === 'object' ? JSON.parse(JSON.stringify(m)) : {}) });
+  function prCompute(m) {
+    const n = (x) => numOr(x, 0);
+    const fixed = (m.fixed || []).reduce((s, r) => s + n(r.amount) * (r.per === 'mois' ? 12 : 1), 0);
+    const gear = (m.gear || []).reduce((s, r) => s + (n(r.years) > 0 ? n(r.price) / n(r.years) : 0), 0);
+    const pay = n(m.people) * n(m.pay_month) * n(m.pay_months) * (1 + n(m.social_pct) / 100);
+    const total = fixed + gear + pay;
+    const hd = n(m.hours_day) || 7;
+    const hours = n(m.people) * n(m.days_year) * hd * (n(m.billable_pct) / 100);
+    const cost = hours > 0 ? total / hours : 0;
+    const advised = cost * (1 + n(m.margin_pct) / 100);
+    const sell = n(m.sell_override) > 0 ? n(m.sell_override) : advised;
+    return {
+      fixed, gear, pay, total, hours, hd, cost: dvR2(cost), advised: dvR2(advised), sell: dvR2(sell),
+      target: total * (1 + n(m.margin_pct) / 100),
+      breakeven: sell > 0 && total > 0 ? total / 12 / (sell * hd) : null,
+      weekly: hd * 5 * (n(m.billable_pct) / 100),
+    };
+  }
+
   function dvLive(sb) {
     const q = async (p) => { const { data, error } = await p; if (error) throw error; return data; };
     return {
       async loadAll() {
-        const [quotes, invoices, clients, catalog, org] = await Promise.all([
+        const [quotes, invoices, clients, catalog, org, pricing, templates] = await Promise.all([
           q(sb.from('quotes').select('*').order('created_at', { ascending: false })),
           q(sb.from('invoices').select('*').order('issued_at')),
           q(sb.from('clients').select('*').order('created_at')),
           q(sb.from('catalog_items').select('*').order('sort').order('created_at')),
           q(sb.from('org_settings').select('*').eq('id', 1).maybeSingle()),
+          q(sb.from('pricing').select('*').eq('id', 1).maybeSingle()),
+          q(sb.from('quote_templates').select('*').order('sort').order('created_at')),
         ]);
-        return { quotes: quotes || [], invoices: invoices || [], clients: clients || [], catalog: catalog || [], org };
+        return { quotes: quotes || [], invoices: invoices || [], clients: clients || [], catalog: catalog || [], org: org || {}, pricing: pricing || {}, templates: templates || [] };
       },
       rpc: (fn, args) => q(sb.rpc(fn, args)),
       insert: (t, row) => q(sb.from(t).insert(row).select().single()),
@@ -2878,26 +3019,46 @@
     };
   }
 
-  async function startDevis(api, firstId) {
+  async function startDevis(api, firstId, me = {}) {
     show('devis');
     document.title = 'Devis et factures · BORDZZ';
     const stateEl = $('[data-dv-state]');
     const panes = Object.fromEntries($$('[data-dv-pane]').map((p) => [p.dataset.dvPane, p]));
-    let D = { quotes: [], invoices: [], clients: [], catalog: [], org: null };
+    let D = { quotes: [], invoices: [], clients: [], catalog: [], org: {}, pricing: {}, templates: [] };
     let tab = 'quotes';
     let filter = localStorage.getItem('bz-dv-filter') || 'open';
     let search = '';
     let cur = null; // la fiche ouverte (copie de travail)
     let dirty = false;
     let busy = false;
+    let rev = 0; // compteur de changements (l'enregistrement automatique ne perd rien de ce qui est tapé pendant l'envoi)
+    let autoT = 0;
+    let savingP = null;
+    let savedAt = null;
+    let saveErr = '';
+    let previewLive = false;
+    let previewT = 0;
+    let backupT = 0;
+    let refreshSide = () => {};
+    let updLines = () => {};
+    const BACKUP = 'bz-dv-brouillon';
+    const PREVIEW = 'bz-devis-apercu';
 
     const byId = (id) => D.quotes.find((x) => x.id === id);
     const invOf = (id) => D.invoices.filter((i) => i.quote_id === id);
     const who = (c) => (c && (c.org || c.name)) || 'Sans client';
     const late = (q) => ['sent', 'viewed'].includes(q.status) && q.sent_at && Date.now() - new Date(q.sent_at) > 7 * 864e5;
     const lateInv = (i) => i.kind !== 'avoir' && !i.cancelled_at && !i.paid_at && i.due && i.due < dvToday();
+    const pr = () => D.pricing || {};
+    const hasRates = () => Number(pr().sell_hour) > 0;
+    const ratesOf = (c) => ({
+      cost: numOr(c && c.cost_rate, null), sell: numOr(c && c.sell_rate, null),
+      markup: Number(pr().frais_markup || 0), roundTo: Number(pr().round_to || 5),
+    });
+    const newItem = () => ({ label: '', description: '', qty: '1', unit: 'forfait', unit_price: '', unit_cost: '', hours: '', optional: false, included: true });
+    const isBlankLine = (l) => l.kind !== 'section' && !String(l.label || '').trim() && dvNum(l.unit_price) === null && dvNum(l.hours) === null;
 
-    window.addEventListener('beforeunload', (e) => { if (dirty) { e.preventDefault(); e.returnValue = ''; } });
+    window.addEventListener('beforeunload', (e) => { if (dirty && !(cur && cur.id && cur.status === 'draft')) { e.preventDefault(); e.returnValue = ''; } });
 
     /* ---------- Une question avant une action ---------- */
     const askDlg = $('[data-dv-ask]');
@@ -2914,7 +3075,7 @@
         $('[data-dva-fields]').replaceChildren(...fields.map((f) => {
           let input;
           if (f.type === 'select') input = hx('select', {}, f.options.map(([v, l]) => hx('option', { value: v, text: l })));
-          else if (f.type === 'textarea') input = hx('textarea', { rows: '3', maxlength: f.max || 1000 });
+          else if (f.type === 'textarea') input = hx('textarea', { rows: String(f.rows || 3), maxlength: f.max || 1000 });
           else if (f.type === 'checkbox') input = hx('input', { type: 'checkbox' });
           else input = hx('input', { type: f.type || 'text', maxlength: f.max || 200, autocomplete: 'off' });
           if (f.type === 'checkbox') input.checked = !!f.value;
@@ -2939,13 +3100,15 @@
     }
 
     async function act(label, fn, okMsg) {
-      if (busy) return null;
+      if (busy) { toast('Un instant : une action est en cours.'); return null; }
+      if (savingP) await savingP;
       busy = true;
       stateEl.textContent = `${label}…`;
       try {
         const r = await fn();
         if (okMsg) toast(okMsg, true);
-        return r ?? true;
+        // Une fonction qui ne renvoie rien répond « null » ou « » selon la version du serveur : c'est une réussite
+        return r === undefined || r === null || r === '' ? true : r;
       } catch (e) {
         toast(fr(e));
         return null;
@@ -2957,56 +3120,224 @@
 
     async function reload() {
       D = await api.loadAll();
-      D.org = D.org || {};
     }
 
     /* ---------- Onglets ---------- */
     function setTab(t, { push = true } = {}) {
       tab = t;
-      $$('[data-dv-tab]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.dvTab === (t === 'edit' ? 'quotes' : t))));
+      const top = ['edit', 'new'].includes(t) ? 'quotes' : t;
+      $$('[data-dv-tab]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.dvTab === top)));
       Object.entries(panes).forEach(([k, p]) => { p.hidden = k !== t; });
       if (t === 'quotes') renderList();
+      if (t === 'new') renderChooser();
       if (t === 'clients') renderClients();
       if (t === 'catalog') renderCatalog();
+      if (t === 'pricing') renderPricing();
       if (t === 'settings') renderSettings();
-      if (push && t !== 'edit') history.replaceState(null, '', `?devis${t === 'quotes' ? '' : `&onglet=${t}`}`);
+      if (push && !['edit', 'new'].includes(t)) history.replaceState(null, '', `?devis${t === 'quotes' ? '' : `&onglet=${t}`}`);
       window.scrollTo(0, 0);
     }
-    $$('[data-dv-tab]').forEach((b) => b.addEventListener('click', () => {
-      if (dirty && !window.confirm('Le devis ouvert a des changements non enregistrés. Les abandonner ?')) return;
+    function leaveEditor() {
+      if (dirty && !(cur && cur.id && cur.status === 'draft') && !window.confirm('Des changements ne sont pas enregistrés. Les abandonner ?')) return false;
+      if (dirty && cur && cur.id && cur.status === 'draft') autoSave();
       dirty = false;
       cur = null;
+      previewLive = false;
+      return true;
+    }
+    $$('[data-dv-tab]').forEach((b) => b.addEventListener('click', () => {
+      if (tab === 'edit' && !leaveEditor()) return;
       setTab(b.dataset.dvTab);
     }));
+
+    /* ---------- Enregistrer ---------- */
+    function payload() {
+      const n = (x) => { const v = dvNum(x); return v === null || Number.isNaN(v) ? '' : dvR2(v); };
+      return {
+        id: cur.id, client_id: cur.client_id, save_client: cur.save_client, client: cur.client,
+        title: cur.title, event_date: cur.event_date || '', event_place: cur.event_place, intro: cur.intro,
+        lines: cur.lines.filter((l) => String(l.label || '').trim()).map((l) => (l.kind === 'section' ? { kind: 'section', label: l.label } : {
+          label: l.label, description: l.description, qty: n(l.qty) === '' ? 1 : n(l.qty), unit: l.unit,
+          unit_price: n(l.unit_price) === '' ? 0 : n(l.unit_price), unit_cost: n(l.unit_cost), hours: n(l.hours),
+          optional: !!l.optional, included: !l.optional || !!l.included,
+        })),
+        discount_pct: n(cur.discount_pct) === '' ? 0 : n(cur.discount_pct), discount_label: cur.discount_label,
+        deposit_pct: n(cur.deposit_pct), vat_mode: cur.vat_mode, vat_rate: n(cur.vat_rate), rounds_allowed: cur.rounds_allowed,
+        auto_project: cur.auto_project, valid_until: cur.valid_until, notes: cur.notes, internal_notes: cur.internal_notes,
+        cost_rate: n(cur.cost_rate), sell_rate: n(cur.sell_rate),
+      };
+    }
+    function check() {
+      for (const l of cur.lines) {
+        if (l.kind === 'section' || !String(l.label || '').trim()) continue;
+        for (const [k, w] of [['qty', 'quantité'], ['unit_price', 'prix'], ['unit_cost', 'frais'], ['hours', 'temps']]) {
+          if (Number.isNaN(dvNum(l[k]))) return `« ${l.label} » : ${w} illisible.`;
+        }
+      }
+      for (const k of ['discount_pct', 'deposit_pct', 'vat_rate', 'cost_rate', 'sell_rate']) if (Number.isNaN(dvNum(cur[k]))) return 'Un nombre des conditions ou des taux est illisible.';
+      if (cur.client.email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(cur.client.email.trim())) return 'L\'email du client n\'a pas l\'air valide.';
+      return '';
+    }
+
+    function markSaveState() {
+      const st = $('[data-dv-dirty]');
+      if (!st || !cur) return;
+      let txt;
+      if (savingP) txt = 'Enregistrement…';
+      else if (saveErr) txt = saveErr;
+      else if (dirty && cur.id && cur.status === 'draft') txt = 'Enregistrement automatique…';
+      else if (dirty && !cur.id) txt = 'Pas encore enregistré';
+      else if (dirty) txt = 'Changements non enregistrés';
+      else if (savedAt) txt = `Enregistré à ${savedAt.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}`;
+      else txt = cur.id ? 'Tout est enregistré' : 'Pas encore enregistré';
+      st.textContent = txt;
+      st.classList.toggle('is-dirty', (dirty && !(cur.id && cur.status === 'draft')) || !cur.id || !!saveErr);
+    }
+
+    // Un changement dans la fiche : totaux, panneau de droite, enregistrement automatique, aperçu, copie de secours
+    function change({ side = true } = {}) {
+      rev += 1;
+      dirty = true;
+      saveErr = '';
+      updLines();
+      if (side) refreshSide();
+      markSaveState();
+      clearTimeout(autoT);
+      if (cur.id && cur.status === 'draft') autoT = setTimeout(autoSave, 2000);
+      if (previewLive) { clearTimeout(previewT); previewT = setTimeout(writePreview, 350); }
+      if (!cur.id) { clearTimeout(backupT); backupT = setTimeout(writeBackup, 800); }
+    }
+
+    // Enregistrement automatique des brouillons (sans redessiner la fiche : on garde le curseur où il est)
+    async function autoSave() {
+      clearTimeout(autoT);
+      if (!cur || !cur.id || cur.status !== 'draft' || !dirty || savingP || busy) return;
+      if (check()) { saveErr = check(); markSaveState(); return; }
+      const mine = rev;
+      const id = cur.id;
+      const body = payload();
+      savingP = (async () => {
+        markSaveState();
+        try {
+          await api.rpc('quote_save', { p: body });
+          if (cur && cur.id === id && rev === mine) dirty = false;
+          savedAt = new Date();
+          saveErr = '';
+          await reload();
+          const q = byId(id);
+          if (cur && cur.id === id && q) { cur.client_id = q.client_id; cur.totals = q.totals; cur.revision = q.revision; }
+        } catch (e) {
+          saveErr = `Pas enregistré : ${fr(e)}`;
+        }
+      })();
+      await savingP;
+      savingP = null;
+      if (cur && cur.id === id) { markSaveState(); refreshSide(); }
+    }
+
+    async function save({ quiet = false } = {}) {
+      if (savingP) await savingP;
+      const err = check();
+      if (err) { toast(err); return false; }
+      const wasNew = !cur.id;
+      const id = await act('Enregistrement', () => api.rpc('quote_save', { p: payload() }));
+      if (!id) return false;
+      dirty = false;
+      savedAt = new Date();
+      if (wasNew) { try { localStorage.removeItem(BACKUP); } catch (e) { /* rien */ } }
+      await reload();
+      cur = fromRow(byId(id));
+      history.replaceState(null, '', `?devis=${id}`);
+      renderEdit();
+      if (!quiet) toast(wasNew ? `Devis ${cur.number} créé : il s'enregistre maintenant tout seul.` : 'Devis enregistré.', true);
+      return true;
+    }
+    async function ensureSaved() {
+      if (savingP) await savingP;
+      if (!cur.id || dirty) return save({ quiet: true });
+      return true;
+    }
+
+    document.addEventListener('keydown', (e) => {
+      if (tab !== 'edit' || !cur || !(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== 's') return;
+      e.preventDefault();
+      if (cur.id && cur.status === 'draft') { dirty = true; autoSave(); } else if (DV_EDITABLE.includes(cur.status) || dirty) save();
+    });
+
+    /* ---------- Copie de secours d'un devis pas encore créé, et aperçu en direct ---------- */
+    function writeBackup() {
+      if (!cur || cur.id) return;
+      const empty = !cur.title && !cur.client.org && !cur.client.name && cur.lines.every(isBlankLine);
+      try {
+        if (empty) localStorage.removeItem(BACKUP);
+        else localStorage.setItem(BACKUP, JSON.stringify({ at: Date.now(), cur }));
+      } catch (e) { /* rien */ }
+    }
+    function readBackup() {
+      try {
+        const b = JSON.parse(localStorage.getItem(BACKUP) || 'null');
+        if (b && b.cur && Date.now() - b.at < 14 * 864e5) return b;
+      } catch (e) { /* rien */ }
+      return null;
+    }
+    function buildView() {
+      const t = dvTotals(cur.lines, cur);
+      const p = payload();
+      return {
+        number: cur.number || 'D-…', status: 'draft', revision: cur.revision || 0, title: p.title, event_date: p.event_date || null,
+        event_place: p.event_place, intro: p.intro, notes: p.notes, rounds_allowed: Number(p.rounds_allowed) || 0, valid_until: p.valid_until,
+        date: new Date().toISOString(), client: { org: p.client.org, name: p.client.name, address: p.client.address, siren: p.client.siren, is_pro: p.client.is_pro },
+        lines: p.lines.map(({ unit_cost: _c, hours: _h, ...l }) => l), discount_pct: p.discount_pct, discount_label: p.discount_label,
+        deposit_pct: p.deposit_pct === '' ? 0 : p.deposit_pct, vat_mode: p.vat_mode, vat_rate: p.vat_rate === '' ? 0 : p.vat_rate,
+        totals: { subtotal: t.subtotal, discount: t.discount, net: t.net, vat: t.vat, total: t.total, deposit: t.deposit, options_left: t.options_left },
+        invoices: [], requests: [], org: D.org, at: Date.now(),
+      };
+    }
+    function writePreview() {
+      if (!cur) return;
+      try { localStorage.setItem(PREVIEW, JSON.stringify(buildView())); } catch (e) { /* rien */ }
+    }
+    function preview() {
+      writePreview();
+      previewLive = true;
+      window.open('../devis/?apercu', '_blank');
+      toast('Aperçu ouvert dans un nouvel onglet : il suit vos changements en direct.', true);
+    }
 
     /* ======================================================================
        LA LISTE
        ====================================================================== */
     const FILTERS = [
       ['open', 'En cours', (q) => ['draft', 'sent', 'viewed', 'accepted', 'invoiced'].includes(q.status)],
-      ['follow', 'À relancer', (q) => late(q) || invOf(q.id).some(lateInv)],
+      ['follow', 'À relancer', (q) => late(q) || invOf(q.id).some(lateInv) || (q.messages || []).some((m) => m.from === 'client' && new Date(m.at) > new Date(q.updated_at) - 1000)],
       ['draft', 'Brouillons', (q) => q.status === 'draft'],
       ['wait', 'En attente', (q) => ['sent', 'viewed'].includes(q.status)],
       ['signed', 'Signés', (q) => ['accepted', 'invoiced', 'paid'].includes(q.status)],
       ['closed', 'Clos', (q) => ['paid', 'refused', 'expired', 'cancelled'].includes(q.status)],
       ['all', 'Tous', () => true],
     ];
+    const lastAsk = (q) => (q.messages || []).filter((m) => m.from === 'client').pop();
 
     function kpis() {
       const y = String(new Date().getFullYear());
-      const signed = D.quotes.filter((q) => ['accepted', 'invoiced', 'paid'].includes(q.status) && String(q.accepted_at || '').startsWith(y));
+      const signedAll = D.quotes.filter((q) => ['accepted', 'invoiced', 'paid'].includes(q.status));
+      const signed = signedAll.filter((q) => String(q.accepted_at || '').startsWith(y));
       const wait = D.quotes.filter((q) => ['sent', 'viewed'].includes(q.status));
       const unpaid = D.invoices.filter((i) => i.kind !== 'avoir' && !i.cancelled_at && !i.paid_at);
-      const withCost = signed.filter((q) => q.totals && q.totals.margin !== null && q.totals.margin !== undefined);
+      const decided = D.quotes.filter((q) => q.sent_at && ['accepted', 'invoiced', 'paid', 'refused', 'expired'].includes(q.status));
+      const timed = signedAll.filter((q) => q.totals && Number(q.totals.hours) > 0);
       const sum = (a, f) => a.reduce((s, x) => s + Number(f(x) || 0), 0);
-      const margin = sum(withCost, (q) => q.totals.margin);
-      const net = sum(withCost, (q) => q.totals.net);
-      const tile = (l, v, s) => hx('div', { class: 'st__kpi' }, hx('span', { class: 'st__kpi-l', text: l }), hx('span', { class: 'st__kpi-v', text: v }), hx('span', { class: 'st__kpi-s', text: s }));
+      const hours = sum(timed, (q) => q.totals.hours);
+      const earned = sum(timed, (q) => Number(q.totals.net) - Number(q.totals.cost_direct || 0));
+      const tile = (l, v, s, tone = '') => hx('div', { class: `st__kpi${tone ? ` is-${tone}` : ''}` }, hx('span', { class: 'st__kpi-l', text: l }), hx('span', { class: 'st__kpi-v', text: v }), hx('span', { class: 'st__kpi-s', text: s }));
+      const rate = hours ? earned / hours : null;
       return hx('div', { class: 'st__kpis dv__kpis' },
-        tile(`Signé en ${y}`, eur(sum(signed, (q) => q.totals.total)), plural(signed.length, 'devis', 'devis')),
-        tile('En attente de réponse', eur(sum(wait, (q) => q.totals.total)), `${plural(wait.length, 'devis', 'devis')}${wait.filter(late).length ? ` · ${wait.filter(late).length} à relancer` : ''}`),
-        tile('Factures à encaisser', eur(sum(unpaid, (i) => i.total)), `${plural(unpaid.length, 'facture', 'factures')}${unpaid.filter(lateInv).length ? ` · ${unpaid.filter(lateInv).length} en retard` : ''}`),
-        tile('Marge sur les devis signés', withCost.length ? eur(margin) : '—', withCost.length ? `${net ? Math.round((margin / net) * 100) : 0} % du montant HT · coûts réels saisis` : 'Saisissez les coûts réels des lignes'));
+        tile(`Signé en ${y}`, eur0(sum(signed, (q) => q.totals.total)), plural(signed.length, 'devis', 'devis')),
+        tile('En attente de réponse', eur0(sum(wait, (q) => q.totals.total)), `${plural(wait.length, 'devis', 'devis')}${wait.filter(late).length ? ` · ${wait.filter(late).length} à relancer` : ''}`),
+        tile('Factures à encaisser', eur0(sum(unpaid, (i) => i.total)), `${plural(unpaid.length, 'facture', 'factures')}${unpaid.filter(lateInv).length ? ` · ${unpaid.filter(lateInv).length} en retard` : ''}`, unpaid.some(lateInv) ? 'hot' : ''),
+        tile('Taux de signature', decided.length ? `${Math.round((decided.filter((q) => ['accepted', 'invoiced', 'paid'].includes(q.status)).length / decided.length) * 100)} %` : '—', decided.length ? `sur ${plural(decided.length, 'devis', 'devis')} qui ont eu une réponse` : 'pas encore de réponse'),
+        tile('Taux horaire réel', rate !== null ? `${eur0(rate)}/h` : '—', rate !== null ? `devis signés · objectif ${hasRates() ? `${eur0(pr().sell_hour)}/h` : 'à régler'}` : 'indiquez le temps passé sur les lignes',
+          rate !== null && hasRates() ? (rate < Number(pr().cost_hour || 0) ? 'hot' : rate >= Number(pr().sell_hour) ? 'good' : '') : ''));
     }
 
     function renderList() {
@@ -3020,20 +3351,26 @@
         const [label, tone] = DV_STATUS[q.status] || [q.status, ''];
         const inv = invOf(q.id);
         const hints = [];
+        const ask1 = lastAsk(q);
+        if (ask1 && ['sent', 'viewed', 'expired'].includes(q.status) && new Date(ask1.at) > new Date(q.updated_at) - 1000) hints.push('demande du client');
         if (q.status === 'viewed') hints.push(`vu ${plural(q.view_count, 'fois', 'fois')}`);
         if (q.status === 'sent') hints.push('pas encore ouvert');
         if (late(q)) hints.push('à relancer');
         if (inv.some(lateInv)) hints.push('facture en retard');
         if (q.status === 'accepted' && !inv.length) hints.push('à facturer');
         if (q.revision) hints.push(`révision ${q.revision}`);
+        const hr = q.totals && q.totals.hour_rate;
         return hx('li', {}, hx('button', { class: 'dvq', type: 'button', onclick: () => openQuote(q.id) },
           hx('span', { class: 'dvq__n' }, hx('b', { text: q.number }), hx('span', { text: dvDate(q.created_at) })),
           hx('span', { class: 'dvq__main' }, hx('span', { class: 'dvq__client', text: who(q.client) }), hx('span', { class: 'dvq__title', text: q.title || 'Sans titre' })),
           hx('span', { class: 'dvq__st' }, hx('span', { class: 'pcard__status', 'data-tone': tone, text: label }),
-            hints.length ? hx('span', { class: `dvq__hint${hints.some((x) => /relancer|retard|facturer/.test(x)) ? ' is-hot' : ''}`, text: hints.join(' · ') }) : null),
-          hx('span', { class: 'dvq__amount', text: eur(q.totals && q.totals.total) })));
+            hints.length ? hx('span', { class: `dvq__hint${hints.some((x) => /relancer|retard|facturer|demande/.test(x)) ? ' is-hot' : ''}`, text: hints.join(' · ') }) : null),
+          hx('span', { class: 'dvq__amount' }, eur(q.totals && q.totals.total), hr !== null && hr !== undefined ? hx('small', { text: `≈ ${eur0(hr)}/h` }) : null)));
       }));
-      pane.replaceChildren(
+      put(pane, 
+        hasRates() ? null : hx('div', { class: 'dv__tip' },
+          hx('p', {}, hx('b', { text: 'Combien vaut une heure de votre travail ? ' }), 'Réglez vos tarifs en quelques minutes : chaque devis vous proposera des prix conseillés et vous dira ce qu\'il vous paie de l\'heure.'),
+          hx('button', { class: 'btn', type: 'button', onclick: () => setTab('pricing') }, 'Régler mes tarifs')),
         kpis(),
         hx('div', { class: 'dv__bar' },
           hx('div', { class: 'st__periods', role: 'group', 'aria-label': 'Filtre' }, FILTERS.map(([k, l, fn]) => {
@@ -3041,98 +3378,145 @@
             return hx('button', { class: 'chip', type: 'button', 'aria-pressed': String(k === filter), onclick: () => { filter = k; localStorage.setItem('bz-dv-filter', k); renderList(); } }, `${l} · ${n}`);
           })),
           hx('div', { class: 'dv__search' }, searchInput),
-          hx('button', { class: 'btn btn--rec', type: 'button', onclick: () => openQuote(null) }, 'Nouveau devis')),
-        rows.length ? list : hx('p', { class: 'empty empty--hub', text: D.quotes.length ? 'Aucun devis dans cette liste.' : 'Pas encore de devis. Créez le premier : il part du catalogue et des réglages de l\'association.' }),
-        hx('p', { class: 'pf__note', text: 'Chaque matin, un mail à la boîte de l\'équipe liste les devis sans réponse depuis 7 jours et les factures en retard.' }));
+          hx('button', { class: 'btn btn--rec', type: 'button', onclick: openNew }, 'Nouveau devis')),
+        rows.length ? list : hx('p', { class: 'empty empty--hub', text: D.quotes.length ? 'Aucun devis dans cette liste.' : 'Pas encore de devis : « Nouveau devis » pour partir d\'un modèle (aftermovie, clip, concert…) ou de zéro.' }),
+        hx('p', { class: 'pf__note', text: 'Chaque matin, un mail à la boîte de l\'équipe liste les devis sans réponse depuis 7 jours et les factures en retard. Une demande de modification d\'un client arrive aussi par mail.' }));
+    }
+
+    /* ======================================================================
+       NOUVEAU DEVIS : vierge, copie de secours, ou modèle
+       ====================================================================== */
+    function blank() {
+      const o = D.org || {};
+      return {
+        id: null, number: '', status: 'draft', client_id: null, save_client: true, revision: 0,
+        client: { org: '', name: '', email: '', phone: '', address: '', siren: '', is_pro: true },
+        title: '', event_date: '', event_place: '', intro: '', lines: [newItem()],
+        discount_pct: '0', discount_label: '', deposit_pct: dvNumTxt(o.deposit_pct ?? 30), vat_mode: o.vat_mode || 'franchise', vat_rate: dvNumTxt(o.vat_rate ?? 20),
+        rounds_allowed: 2, auto_project: true, valid_until: dvAddDays(dvToday(), Number(o.validity_days || 30)), notes: '', internal_notes: '',
+        cost_rate: dvNumTxt(pr().cost_hour ?? ''), sell_rate: dvNumTxt(pr().sell_hour ?? ''), messages: [],
+      };
+    }
+    function fromRow(q) {
+      const c = JSON.parse(JSON.stringify(q));
+      return {
+        ...c,
+        save_client: !!q.client_id,
+        event_date: q.event_date || '',
+        lines: q.lines.map((l) => (l.kind === 'section' ? { kind: 'section', label: l.label } : {
+          ...l, qty: dvNumTxt(l.qty), unit_price: dvNumTxt(l.unit_price), unit_cost: dvNumTxt(l.unit_cost), hours: dvNumTxt(l.hours),
+        })),
+        discount_pct: dvNumTxt(q.discount_pct), deposit_pct: dvNumTxt(q.deposit_pct), vat_rate: dvNumTxt(q.vat_rate),
+        cost_rate: dvNumTxt(q.cost_rate), sell_rate: dvNumTxt(q.sell_rate), messages: q.messages || [],
+      };
+    }
+    // Une ligne de modèle ou de catalogue : sans prix, elle prend le prix conseillé
+    function tplLine(l, c) {
+      if (l.kind === 'section') return { kind: 'section', label: l.label };
+      const line = {
+        label: l.label || '', description: l.description || '', qty: dvNumTxt(l.qty ?? 1), unit: l.unit || 'forfait',
+        unit_price: dvNumTxt(l.unit_price ?? ''), unit_cost: dvNumTxt(l.unit_cost ?? ''), hours: dvNumTxt(l.hours ?? ''),
+        optional: !!l.optional, included: !!l.optional && !!l.included,
+      };
+      if (line.unit_price === '') { const s = dvSuggest(line, ratesOf(c)); if (s !== null) line.unit_price = dvNumTxt(s); }
+      return line;
+    }
+    function fromTemplate(t) {
+      const c = blank();
+      const d = t.data || {};
+      c.title = d.title || '';
+      c.intro = d.intro || '';
+      c.notes = d.notes || '';
+      if (d.rounds_allowed !== undefined) c.rounds_allowed = d.rounds_allowed;
+      if (d.deposit_pct !== undefined) c.deposit_pct = dvNumTxt(d.deposit_pct);
+      c.lines = (d.lines || []).map((l) => tplLine(l, c));
+      if (!c.lines.length) c.lines = [newItem()];
+      return c;
+    }
+    function tplStats(t) {
+      const c = blank();
+      const lines = ((t.data && t.data.lines) || []).map((l) => tplLine(l, c));
+      const tt = dvTotals(lines, c);
+      return { n: lines.filter((l) => l.kind !== 'section').length, hours: tt.hours, total: tt.total, priced: lines.some((l) => l.kind !== 'section' && dvNum(l.unit_price)) };
+    }
+
+    function openNew() {
+      history.pushState(null, '', '?devis=nouveau');
+      setTab('new', { push: false });
+    }
+    function startNew(c, { fromTpl = false } = {}) {
+      cur = c;
+      rev = 0;
+      dirty = fromTpl;
+      savedAt = null;
+      saveErr = '';
+      previewLive = false;
+      history.replaceState(null, '', '?devis=nouveau');
+      setTab('edit', { push: false });
+      renderEdit();
+      if (fromTpl) writeBackup();
+      const first = $('[data-dv-pane=edit] .dve__card input');
+      if (first) first.focus();
+    }
+
+    function renderChooser() {
+      const pane = panes.new;
+      const b = readBackup();
+      const card = (cls, title, text, meta, onclick, extra) => hx('div', { class: `dvt ${cls}` },
+        hx('button', { class: 'dvt__go', type: 'button', onclick }, hx('span', { class: 'dvt__name', text: title }), hx('span', { class: 'dvt__desc', text }), meta ? hx('span', { class: 'dvt__meta', text: meta }) : null),
+        extra || null);
+      put(pane, 
+        hx('div', { class: 'dve__head' },
+          hx('button', { class: 'link', type: 'button', onclick: () => { history.pushState(null, '', '?devis'); setTab('quotes', { push: false }); } }, '← Tous les devis'),
+          hx('h2', { class: 'dve__title', text: 'Nouveau devis' }),
+          hx('p', { class: 'st__hint', text: 'Partez d\'un modèle : les lignes arrivent avec leur temps estimé, et les prix sont calculés avec vos tarifs. Tout reste modifiable.' })),
+        hasRates() ? null : hx('div', { class: 'dv__tip' },
+          hx('p', {}, hx('b', { text: 'Pas encore de tarifs : ' }), 'les modèles arriveront sans prix. Réglez vos tarifs pour obtenir des prix conseillés.'),
+          hx('button', { class: 'btn', type: 'button', onclick: () => setTab('pricing') }, 'Régler mes tarifs')),
+        hx('div', { class: 'dvt__grid' },
+          b ? card('is-backup', 'Reprendre le devis commencé', [who(b.cur.client), b.cur.title].filter((x) => x && x !== 'Sans client').join(' · ') || 'Sans titre',
+            `Commencé ${dvAgo(b.at)}, pas encore enregistré`, () => startNew(b.cur, { fromTpl: true }),
+            hx('button', { class: 'link dvt__drop', type: 'button', onclick: () => { try { localStorage.removeItem(BACKUP); } catch (e) { /* rien */ } renderChooser(); } }, 'Abandonner')) : null,
+          card('is-blank', 'Devis vierge', 'Partir de zéro : vos lignes, ou celles du catalogue.', null, () => startNew(blank())),
+          D.templates.map((t) => {
+            const st = tplStats(t);
+            const meta = [plural(st.n, 'ligne', 'lignes'), st.hours ? `${dvHours(st.hours)} estimées` : '', st.priced ? `≈ ${eur0(st.total)}` : ''].filter(Boolean).join(' · ');
+            return card('', t.name, t.description, meta, () => startNew(fromTemplate(t), { fromTpl: true }));
+          })),
+        hx('p', { class: 'pf__note' }, 'Les modèles se gèrent dans l\'onglet Catalogue. Depuis un devis, « Enregistrer comme modèle » en crée un nouveau.'));
     }
 
     /* ======================================================================
        LA FICHE D'UN DEVIS
        ====================================================================== */
-    function blank() {
-      const o = D.org || {};
-      return {
-        id: null, number: '', status: 'draft', client_id: null, save_client: true,
-        client: { org: '', name: '', email: '', phone: '', address: '', siren: '', is_pro: true },
-        title: '', event_date: '', event_place: '', intro: '',
-        lines: [{ label: '', description: '', qty: 1, unit: 'forfait', unit_price: '', unit_cost: '', optional: false, included: true }],
-        discount_pct: 0, discount_label: '', deposit_pct: o.deposit_pct ?? 30, vat_mode: o.vat_mode || 'franchise', vat_rate: o.vat_rate ?? 20,
-        rounds_allowed: 2, auto_project: true, valid_until: dvAddDays(dvToday(), Number(o.validity_days || 30)), notes: '', internal_notes: '',
-      };
-    }
-    function fromRow(q) {
-      return {
-        ...JSON.parse(JSON.stringify(q)),
-        save_client: !!q.client_id,
-        event_date: q.event_date || '',
-        lines: q.lines.map((l) => ({ ...l, qty: dvNumTxt(l.qty), unit_price: dvNumTxt(l.unit_price), unit_cost: dvNumTxt(l.unit_cost) })),
-        discount_pct: dvNumTxt(q.discount_pct), deposit_pct: dvNumTxt(q.deposit_pct), vat_rate: dvNumTxt(q.vat_rate),
-      };
-    }
-    function payload() {
-      const n = (x) => { const v = dvNum(x); return v === null ? '' : v; };
-      return {
-        id: cur.id, client_id: cur.client_id, save_client: cur.save_client, client: cur.client,
-        title: cur.title, event_date: cur.event_date || '', event_place: cur.event_place, intro: cur.intro,
-        lines: cur.lines.filter((l) => String(l.label).trim()).map((l) => ({
-          label: l.label, description: l.description, qty: n(l.qty) === '' ? 1 : n(l.qty), unit: l.unit,
-          unit_price: n(l.unit_price) === '' ? 0 : n(l.unit_price), unit_cost: n(l.unit_cost), optional: !!l.optional, included: !l.optional || !!l.included,
-        })),
-        discount_pct: n(cur.discount_pct) === '' ? 0 : n(cur.discount_pct), discount_label: cur.discount_label,
-        deposit_pct: n(cur.deposit_pct), vat_mode: cur.vat_mode, vat_rate: n(cur.vat_rate), rounds_allowed: cur.rounds_allowed,
-        auto_project: cur.auto_project, valid_until: cur.valid_until, notes: cur.notes, internal_notes: cur.internal_notes,
-      };
-    }
-    function check() {
-      for (const l of cur.lines) {
-        if (!String(l.label).trim()) continue;
-        for (const k of ['qty', 'unit_price', 'unit_cost']) {
-          if (Number.isNaN(dvNum(l[k]))) return `Nombre illisible sur la ligne « ${l.label} ».`;
-        }
-      }
-      for (const k of ['discount_pct', 'deposit_pct', 'vat_rate']) if (Number.isNaN(dvNum(cur[k]))) return 'Remise, acompte ou TVA : nombre illisible.';
-      if (cur.client.email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(cur.client.email.trim())) return 'L\'email du client n\'a pas l\'air valide.';
-      return '';
-    }
-
-    async function save({ quiet = false } = {}) {
-      const err = check();
-      if (err) { toast(err); return false; }
-      const id = await act('Enregistrement', () => api.rpc('quote_save', { p: payload() }));
-      if (!id) return false;
-      dirty = false;
-      await reload();
-      cur = fromRow(byId(id));
-      history.replaceState(null, '', `?devis=${id}`);
-      renderEdit();
-      if (!quiet) toast('Devis enregistré.', true);
-      return true;
-    }
-
     function openQuote(id) {
-      cur = id ? fromRow(byId(id)) : blank();
+      cur = fromRow(byId(id));
       dirty = false;
-      if (id) history.pushState(null, '', `?devis=${id}`);
-      else history.pushState(null, '', '?devis=nouveau');
+      rev = 0;
+      savedAt = null;
+      saveErr = '';
+      previewLive = false;
+      history.pushState(null, '', `?devis=${id}`);
       setTab('edit', { push: false });
       renderEdit();
     }
-
     function back() {
-      if (dirty && !window.confirm('Des changements ne sont pas enregistrés. Les abandonner ?')) return;
-      dirty = false;
-      cur = null;
+      if (!leaveEditor()) return;
       history.pushState(null, '', '?devis');
       setTab('quotes', { push: false });
     }
     window.addEventListener('popstate', () => {
-      const p = new URLSearchParams(location.search);
-      const id = p.get('devis');
-      if (id && byId(id)) { cur = fromRow(byId(id)); dirty = false; setTab('edit', { push: false }); renderEdit(); } else if (!id || id === '') { cur = null; dirty = false; setTab('quotes', { push: false }); }
+      const id = new URLSearchParams(location.search).get('devis');
+      if (tab === 'edit' && dirty && cur && cur.id && cur.status === 'draft') autoSave();
+      if (id === 'nouveau') { setTab('new', { push: false }); return; }
+      if (id && byId(id)) { cur = fromRow(byId(id)); dirty = false; setTab('edit', { push: false }); renderEdit(); return; }
+      cur = null;
+      dirty = false;
+      setTab('quotes', { push: false });
     });
 
     // Un champ relié à la fiche ouverte. path : 'title', 'client.email'…
-    function bind(input, path, { onChange, num = false } = {}) {
+    function bind(input, path, { onChange, num = false, side = true } = {}) {
       const [a, b] = path.split('.');
       const get = () => (b ? cur[a][b] : cur[a]);
       const set = (v) => { if (b) cur[a][b] = v; else cur[a] = v; };
@@ -3140,22 +3524,20 @@
       else input.value = get() === null || get() === undefined ? '' : (num ? dvNumTxt(get()) : get());
       input.addEventListener(input.type === 'checkbox' || input.tagName === 'SELECT' ? 'change' : 'input', () => {
         set(input.type === 'checkbox' ? input.checked : input.value);
-        dirty = true;
-        markDirty();
+        change({ side });
         if (onChange) onChange();
       });
+      if (num) {
+        input.addEventListener('blur', () => {
+          const v = dvNum(input.value);
+          if (dvIsCalc(input.value) && v !== null && !Number.isNaN(v)) { input.value = dvNumTxt(dvR2(v)); set(input.value); change({ side }); }
+        });
+      }
       return input;
     }
     const fld = (label, input, cls = '') => hx('label', { class: `field ${cls}` }, hx('span', {}, label), input);
     const inp = (path, attrs = {}, opts = {}) => bind(hx('input', { type: 'text', autocomplete: 'off', ...attrs }), path, opts);
     const area = (path, rows = 3, attrs = {}) => bind(hx('textarea', { rows: String(rows), ...attrs }), path);
-
-    let refreshSide = () => {};
-    function markDirty() {
-      const st = $('[data-dv-dirty]');
-      if (st) { st.textContent = dirty ? 'Changements non enregistrés' : 'Tout est enregistré'; st.classList.toggle('is-dirty', dirty); }
-      refreshSide();
-    }
 
     function renderEdit() {
       const pane = panes.edit;
@@ -3166,32 +3548,32 @@
       /* --- Client --- */
       const pick = hx('select', { 'aria-label': 'Client du carnet' },
         hx('option', { value: '', text: cur.client_id ? '— Nouveau client —' : '— Nouveau client (ou choisir dans le carnet) —' }),
-        D.clients.map((c) => hx('option', { value: c.id, text: [c.org, c.name].filter(Boolean).join(' · ') })));
+        D.clients.slice().sort((x, y) => who(x).localeCompare(who(y), 'fr')).map((c) => hx('option', { value: c.id, text: [c.org, c.name].filter(Boolean).join(' · ') })));
       pick.value = cur.client_id || '';
       pick.addEventListener('change', () => {
         const c = D.clients.find((x) => x.id === pick.value);
         cur.client_id = c ? c.id : null;
         cur.client = c ? { org: c.org, name: c.name, email: c.email, phone: c.phone, address: c.address, siren: c.siren, is_pro: c.is_pro } : blank().client;
         cur.save_client = !c ? true : cur.save_client;
-        dirty = true;
+        change();
         renderEdit();
       });
-      const clientBox = hx('section', { class: 'dve__card' },
+      const clientBox = hx('section', { class: 'dve__card', id: 'dve-client' },
         hx('h2', { class: 'st__h', text: 'Client' }),
-        D.clients.length ? hx('label', { class: 'field dve__wide' }, hx('span', {}, 'Carnet d\'adresses'), pick) : null,
+        D.clients.length ? hx('label', { class: 'field dve__wide dve__pick' }, hx('span', {}, 'Carnet d\'adresses'), pick) : null,
         hx('div', { class: 'dve__grid' },
           fld('Structure (asso, festival, entreprise…)', inp('client.org', { maxlength: 200 })),
-          fld('Contact (prénom et nom)', inp('client.name', { maxlength: 200 })),
+          fld('Contact (prénom et nom)', inp('client.name', { maxlength: 200, autocomplete: 'off' })),
           fld(hx('span', {}, 'Email ', hx('i', { text: '(pour envoyer le devis)' })), inp('client.email', { type: 'email', maxlength: 200 })),
           fld('Téléphone', inp('client.phone', { maxlength: 40 })),
           fld('Adresse', area('client.address', 2, { maxlength: 500 }), 'dve__wide'),
           fld(hx('span', {}, 'SIREN ', hx('i', { text: '(facultatif, pour les pros)' })), inp('client.siren', { maxlength: 20 })),
           hx('div', { class: 'dve__checks' },
-            hx('label', { class: 'dve__check' }, bind(hx('input', { type: 'checkbox' }), 'client.is_pro', { onChange: refreshSide }), hx('span', { text: 'Professionnel (entreprise, association, collectivité) : mentions de retard de paiement entre pros' })),
+            hx('label', { class: 'dve__check' }, bind(hx('input', { type: 'checkbox' }), 'client.is_pro'), hx('span', { text: 'Professionnel (entreprise, association, collectivité) : mentions de retard de paiement entre pros' })),
             hx('label', { class: 'dve__check' }, bind(hx('input', { type: 'checkbox' }), 'save_client'), hx('span', { text: cur.client_id ? 'Mettre à jour la fiche du carnet' : 'Ranger ce client dans le carnet' })))));
 
       /* --- Projet --- */
-      const projectBox = hx('section', { class: 'dve__card' },
+      const projectBox = hx('section', { class: 'dve__card', id: 'dve-projet' },
         hx('h2', { class: 'st__h', text: 'Projet' }),
         hx('div', { class: 'dve__grid' },
           fld('Titre du devis', inp('title', { maxlength: 200, placeholder: 'Pagaille 2027 // Aftermovie' }), 'dve__wide'),
@@ -3201,88 +3583,272 @@
 
       /* --- Lignes --- */
       const linesBox = hx('ol', { class: 'dvl__list' });
-      function drawLines() {
-        linesBox.replaceChildren(...cur.lines.map((l, i) => {
-          const tot = hx('span', { class: 'dvl__tot' });
-          const upd = () => {
-            const qn = dvNum(l.qty);
-            const pn = dvNum(l.unit_price);
-            tot.textContent = Number.isNaN(qn) || Number.isNaN(pn) ? '?' : eur(dvR2((qn === null ? 1 : qn) * (pn || 0)));
-            row.classList.toggle('is-off', !!l.optional && !l.included);
-          };
-          const lb = (k, el2, opts = {}) => {
-            if (el2.type === 'checkbox') el2.checked = !!l[k];
-            else el2.value = l[k] === null || l[k] === undefined ? '' : l[k];
-            el2.addEventListener(el2.type === 'checkbox' || el2.tagName === 'SELECT' ? 'change' : 'input', () => {
-              l[k] = el2.type === 'checkbox' ? el2.checked : el2.value;
-              dirty = true;
-              upd();
-              markDirty();
-              if (opts.redraw) drawLines();
-            });
-            return el2;
-          };
-          const tool = (txt, label, fn, dis) => hx('button', { class: 'dvl__tool', type: 'button', 'aria-label': label, title: label, disabled: dis || !editable, onclick: fn }, txt);
-          const row = hx('li', { class: 'dvl' },
-            hx('div', { class: 'dvl__main' },
-              lb('label', hx('input', { type: 'text', class: 'dvl__label', placeholder: 'Désignation', maxlength: 300, 'aria-label': 'Désignation' })),
-              lb('description', hx('textarea', { class: 'dvl__desc', rows: '1', placeholder: 'Détail (facultatif)', maxlength: 2000, 'aria-label': 'Détail' }))),
-            hx('label', { class: 'dvl__f dvl__qty' }, hx('span', { text: 'Qté' }), lb('qty', hx('input', { type: 'text', inputmode: 'decimal' }))),
-            hx('label', { class: 'dvl__f dvl__unit' }, hx('span', { text: 'Unité' }), lb('unit', hx('select', {}, DV_UNITS.map((u) => hx('option', { value: u, text: u }))))),
-            hx('label', { class: 'dvl__f dvl__pu' }, hx('span', { text: 'Prix unit.' }), lb('unit_price', hx('input', { type: 'text', inputmode: 'decimal' }))),
-            hx('label', { class: 'dvl__f dvl__cost', title: 'Coût réel pour l\'association (location, défraiement…). Jamais montré au client.' },
-              hx('span', { text: 'Coût réel' }), lb('unit_cost', hx('input', { type: 'text', inputmode: 'decimal', placeholder: '—' }))),
-            tot,
-            hx('div', { class: 'dvl__opts' },
-              hx('label', {}, lb('optional', hx('input', { type: 'checkbox' }), { redraw: true }), ' Option'),
-              l.optional ? hx('label', {}, lb('included', hx('input', { type: 'checkbox' })), ' cochée d\'office') : null),
-            hx('div', { class: 'dvl__tools' },
-              tool('↑', 'Monter', () => { [cur.lines[i - 1], cur.lines[i]] = [cur.lines[i], cur.lines[i - 1]]; dirty = true; drawLines(); markDirty(); }, i === 0),
-              tool('↓', 'Descendre', () => { [cur.lines[i + 1], cur.lines[i]] = [cur.lines[i], cur.lines[i + 1]]; dirty = true; drawLines(); markDirty(); }, i === cur.lines.length - 1),
-              tool('×', 'Retirer la ligne', () => { cur.lines.splice(i, 1); dirty = true; drawLines(); markDirty(); })));
+      let dragFrom = null;
+      const move = (from, to) => {
+        if (to < 0 || to >= cur.lines.length || from === to) return;
+        const [m] = cur.lines.splice(from, 1);
+        cur.lines.splice(to, 0, m);
+        change();
+        drawLines();
+        const row = linesBox.children[to];
+        if (row) { const f = row.querySelector('input'); if (f) f.focus(); }
+      };
+      const tool = (txt, label, fn, dis) => hx('button', { class: 'dvl__tool', type: 'button', 'aria-label': label, title: label, disabled: dis || !editable, onclick: fn }, txt);
+      function dnd(row, i) {
+        const grip = row.querySelector('.dvl__grip');
+        grip.addEventListener('pointerdown', () => { if (editable) row.draggable = true; });
+        grip.addEventListener('pointerup', () => { row.draggable = false; });
+        row.addEventListener('dragstart', (e) => { dragFrom = i; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', String(i)); row.classList.add('is-drag'); });
+        row.addEventListener('dragend', () => { row.draggable = false; dragFrom = null; $$('.dvl__list > li', linesBox).forEach((r) => r.classList.remove('is-drag', 'drop-before', 'drop-after')); });
+        row.addEventListener('dragover', (e) => {
+          if (dragFrom === null) return;
+          e.preventDefault();
+          const r = row.getBoundingClientRect();
+          const after = e.clientY > r.top + r.height / 2;
+          row.classList.toggle('drop-before', !after);
+          row.classList.toggle('drop-after', after);
+        });
+        row.addEventListener('dragleave', () => row.classList.remove('drop-before', 'drop-after'));
+        row.addEventListener('drop', (e) => {
+          e.preventDefault();
+          if (dragFrom === null) return;
+          let to = i + (row.classList.contains('drop-after') ? 1 : 0);
+          if (dragFrom < to) to -= 1;
+          const from = dragFrom;
+          dragFrom = null;
+          move(from, to);
+        });
+        row.addEventListener('keydown', (e) => {
+          if (!e.altKey || !editable) return;
+          if (e.key === 'ArrowUp') { e.preventDefault(); move(i, i - 1); }
+          if (e.key === 'ArrowDown') { e.preventDefault(); move(i, i + 1); }
+        });
+      }
+      function sectionRow(l, i) {
+        const label = hx('input', { type: 'text', class: 'dvs__label', placeholder: 'Titre de la partie (Tournage, Post-production…)', maxlength: 200, 'aria-label': 'Titre de la partie', value: l.label || '' });
+        label.addEventListener('input', () => { l.label = label.value; change(); });
+        const row = hx('li', { class: 'dvs', 'data-kind': 'section' },
+          hx('button', { class: 'dvl__grip', type: 'button', title: 'Glisser pour déplacer (ou Alt + flèches)', 'aria-label': 'Déplacer', tabindex: '-1' }, '⋮⋮'),
+          label,
+          hx('span', { class: 'dvs__sub', 'data-sec-sub': '' }),
+          hx('div', { class: 'dvl__tools' },
+            tool('↑', 'Monter', () => move(i, i - 1), i === 0),
+            tool('↓', 'Descendre', () => move(i, i + 1), i === cur.lines.length - 1),
+            tool('×', 'Retirer le titre', () => { cur.lines.splice(i, 1); change(); drawLines(); })));
+        dnd(row, i);
+        if (!editable) row.querySelectorAll('input').forEach((x) => { x.disabled = true; });
+        return row;
+      }
+      function itemRow(l, i) {
+        const tot = hx('span', { class: 'dvl__tot' });
+        const sug = hx('button', { class: 'dvl__sug', type: 'button', hidden: true });
+        const rate = hx('span', { class: 'dvl__rate' });
+        let pu;
+        const upd = () => {
+          const qn = dvNum(l.qty);
+          const pn = dvNum(l.unit_price);
+          tot.textContent = Number.isNaN(qn) || Number.isNaN(pn) ? '?' : eur(dvR2((qn === null ? 1 : qn) * (pn || 0)));
+          row.classList.toggle('is-off', !!l.optional && !l.included);
+          const s = dvSuggest(l, ratesOf(cur));
+          const h = dvNum(l.hours);
+          pu.placeholder = s !== null ? dvNumTxt(s) : 'à fixer';
+          if (s !== null && (pn === null || Math.abs(s - (pn || 0)) > 0.004)) {
+            sug.hidden = false;
+            sug.textContent = `Conseillé ${eur(s)}`;
+            sug.title = 'Prix conseillé : temps × taux de vente + frais. Cliquer pour l\'appliquer.';
+            sug.className = `dvl__sug${pn !== null && pn < s * 0.85 ? ' is-low' : ''}`;
+          } else if (s !== null) {
+            sug.hidden = false;
+            sug.textContent = '✓ prix conseillé';
+            sug.className = 'dvl__sug is-ok';
+          } else if (h > 0 && !(ratesOf(cur).sell > 0)) {
+            sug.hidden = false;
+            sug.textContent = 'Réglez vos tarifs';
+            sug.className = 'dvl__sug is-muted';
+          } else sug.hidden = true;
+          const c = numOr(l.unit_cost, 0);
+          rate.textContent = h > 0 && pn !== null && !Number.isNaN(pn) ? `≈ ${eur0((pn - c) / h)}/h` : '';
+        };
+        sug.addEventListener('click', () => {
+          const s = dvSuggest(l, ratesOf(cur));
+          if (s === null) { if (!hasRates()) { if (leaveEditorSoft()) setTab('pricing'); } return; }
+          l.unit_price = dvNumTxt(s);
+          pu.value = l.unit_price;
+          change();
           upd();
-          if (!editable) row.querySelectorAll('input, select, textarea').forEach((x) => { x.disabled = true; });
-          return row;
-        }));
+        });
+        const lb = (k, el2, opts = {}) => {
+          if (el2.type === 'checkbox') el2.checked = !!l[k];
+          else el2.value = l[k] === null || l[k] === undefined ? '' : l[k];
+          el2.addEventListener(el2.type === 'checkbox' || el2.tagName === 'SELECT' ? 'change' : 'input', () => {
+            l[k] = el2.type === 'checkbox' ? el2.checked : el2.value;
+            change();
+            upd();
+            if (opts.redraw) drawLines();
+          });
+          if (opts.num) {
+            el2.addEventListener('blur', () => {
+              const v = dvNum(el2.value);
+              if (dvIsCalc(el2.value) && v !== null && !Number.isNaN(v)) { el2.value = dvNumTxt(dvR2(v)); l[k] = el2.value; change(); upd(); }
+            });
+          }
+          return el2;
+        };
+        const numIn = (k, attrs = {}) => lb(k, hx('input', { type: 'text', inputmode: 'decimal', autocomplete: 'off', ...attrs }), { num: true });
+        const label = lb('label', hx('input', { type: 'text', class: 'dvl__label', placeholder: 'Désignation', maxlength: 300, 'aria-label': 'Désignation' }));
+        label.addEventListener('keydown', (e) => {
+          if (e.key !== 'Enter' || e.altKey || !editable) return;
+          e.preventDefault();
+          cur.lines.splice(i + 1, 0, newItem());
+          change();
+          drawLines();
+          const next = linesBox.children[i + 1];
+          if (next) next.querySelector('.dvl__label').focus();
+        });
+        pu = numIn('unit_price', { 'aria-label': 'Prix unitaire' });
+        const row = hx('li', { class: 'dvl', 'data-kind': 'item' },
+          hx('button', { class: 'dvl__grip', type: 'button', title: 'Glisser pour déplacer (ou Alt + flèches)', 'aria-label': 'Déplacer', tabindex: '-1' }, '⋮⋮'),
+          hx('div', { class: 'dvl__main' },
+            label,
+            lb('description', hx('textarea', { class: 'dvl__desc', rows: '1', placeholder: 'Détail (facultatif)', maxlength: 2000, 'aria-label': 'Détail' }))),
+          hx('label', { class: 'dvl__f dvl__qty' }, hx('span', { text: 'Qté' }), numIn('qty')),
+          hx('label', { class: 'dvl__f dvl__unit' }, hx('span', { text: 'Unité' }), lb('unit', hx('select', {}, DV_UNITS.map((u) => hx('option', { value: u, text: u }))))),
+          hx('label', { class: 'dvl__f dvl__pu' }, hx('span', { text: 'Prix unit.' }), pu),
+          tot,
+          hx('div', { class: 'dvl__int', title: 'Pour l\'équipe seulement : jamais montré au client' },
+            hx('label', { class: 'dvl__f dvl__hours', title: 'Temps de travail pour une unité, en heures (une journée de tournage : 10 h…)' }, hx('span', { text: 'Temps (h)' }), numIn('hours', { placeholder: '—' })),
+            hx('label', { class: 'dvl__f dvl__cost', title: 'Frais réels pour une unité : location, défraiement, sous-traitance, licence…' }, hx('span', { text: 'Frais (€)' }), numIn('unit_cost', { placeholder: '—' })),
+            sug, rate),
+          hx('div', { class: 'dvl__opts' },
+            hx('label', {}, lb('optional', hx('input', { type: 'checkbox' }), { redraw: true }), ' Option'),
+            l.optional ? hx('label', {}, lb('included', hx('input', { type: 'checkbox' })), ' cochée d\'office') : null),
+          hx('div', { class: 'dvl__tools' },
+            tool('⧉', 'Dupliquer la ligne', () => { cur.lines.splice(i + 1, 0, JSON.parse(JSON.stringify(l))); change(); drawLines(); }),
+            tool('↑', 'Monter', () => move(i, i - 1), i === 0),
+            tool('↓', 'Descendre', () => move(i, i + 1), i === cur.lines.length - 1),
+            tool('×', 'Retirer la ligne', () => { cur.lines.splice(i, 1); if (!cur.lines.length) cur.lines.push(newItem()); change(); drawLines(); })));
+        dnd(row, i);
+        upd();
+        row._upd = upd;
+        if (!editable) row.querySelectorAll('input, select, textarea').forEach((x) => { x.disabled = true; });
+        return row;
+      }
+      // Sous-totaux des parties et prix conseillés, à chaque changement
+      updLines = () => {
+        let sec = null;
+        let sub = 0;
+        const flush = () => { if (sec) sec.textContent = sub ? eur(sub) : ''; };
+        Array.from(linesBox.children).forEach((row, i) => {
+          const l = cur.lines[i];
+          if (!l) return;
+          if (l.kind === 'section') { flush(); sec = row.querySelector('[data-sec-sub]'); sub = 0; return; }
+          if (!(l.optional && !l.included)) sub += dvR2(numOr(l.qty, 1) * numOr(l.unit_price, 0));
+        });
+        flush();
+      };
+      // Le détail d'une ligne s'agrandit avec son texte
+      const fit = (ta) => { ta.style.height = 'auto'; ta.style.height = `${ta.scrollHeight + 2}px`; };
+      linesBox.addEventListener('input', (e) => { if (e.target.classList.contains('dvl__desc')) fit(e.target); });
+      function drawLines() {
+        put(linesBox, ...cur.lines.map((l, i) => (l.kind === 'section' ? sectionRow(l, i) : itemRow(l, i))));
+        updLines();
+        requestAnimationFrame(() => $$('.dvl__desc', linesBox).forEach(fit));
       }
       drawLines();
-      const addFree = hx('button', { class: 'btn btn--ghost', type: 'button', disabled: !editable, onclick: () => {
-        cur.lines.push({ label: '', description: '', qty: '1', unit: 'forfait', unit_price: '', unit_cost: '', optional: false, included: true });
-        dirty = true; drawLines(); markDirty();
-        const last = linesBox.lastElementChild && linesBox.lastElementChild.querySelector('.dvl__label');
-        if (last) last.focus();
-      } }, '+ Ligne libre');
-      const cat = D.catalog.filter((c) => c.active);
-      const addCat = hx('select', { class: 'dve__catpick', 'aria-label': 'Ajouter depuis le catalogue', disabled: !editable || !cat.length },
-        hx('option', { value: '', text: cat.length ? '+ Depuis le catalogue…' : 'Catalogue vide' }),
-        cat.map((c) => hx('option', { value: c.id, text: `${c.label}${c.unit_price !== null ? ` · ${eur(c.unit_price)} / ${c.unit}` : ''}${c.optional ? ' · option' : ''}` })));
-      addCat.addEventListener('change', () => {
-        const c = D.catalog.find((x) => x.id === addCat.value);
-        if (!c) return;
-        cur.lines = cur.lines.filter((l) => String(l.label).trim() || dvNum(l.unit_price));
-        cur.lines.push({ label: c.label, description: c.description, qty: '1', unit: c.unit, unit_price: dvNumTxt(c.unit_price ?? ''), unit_cost: dvNumTxt(c.unit_cost ?? ''), optional: c.optional, included: false });
-        addCat.value = '';
-        dirty = true; drawLines(); markDirty();
-      });
-      const linesCard = hx('section', { class: 'dve__card' },
+
+      // Le catalogue : recherche, rubriques, un clic pour ajouter
+      const catSearch = hx('input', { type: 'search', placeholder: 'Chercher dans le catalogue…', 'aria-label': 'Chercher dans le catalogue' });
+      const catList = hx('div', { class: 'dvcat__list' });
+      const catPanel = hx('div', { class: 'dvcat', hidden: true }, hx('div', { class: 'dvcat__top' }, catSearch,
+        hx('button', { class: 'link', type: 'button', onclick: () => toggleCat(false) }, 'Fermer')), catList);
+      const addLines = (arr) => {
+        if (cur.lines.length === 1 && isBlankLine(cur.lines[0])) cur.lines = [];
+        cur.lines.push(...arr);
+        change();
+        drawLines();
+      };
+      function drawCat() {
+        const s = catSearch.value.trim().toLowerCase();
+        const items = D.catalog.filter((c) => c.active && (!s || [c.label, c.description, c.category].join(' ').toLowerCase().includes(s)));
+        const groups = new Map();
+        items.forEach((c) => { const k = c.category || 'Autres'; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(c); });
+        put(catList, ...(items.length ? [...groups].map(([k, arr]) => hx('div', { class: 'dvcat__g' },
+          hx('p', { class: 'dvcat__h', text: k }),
+          arr.map((c) => {
+            const s1 = c.unit_price === null ? dvSuggest({ hours: c.hours, unit_cost: c.unit_cost }, ratesOf(cur)) : null;
+            const meta = [c.unit, c.unit_price !== null ? eur(c.unit_price) : s1 !== null ? `≈ ${eur(s1)}` : '', c.hours ? `${dvHours(c.hours)}/${c.unit}` : '', c.optional ? 'option' : ''].filter(Boolean).join(' · ');
+            const b = hx('button', { class: 'dvcat__i', type: 'button', title: c.description || '' }, hx('b', { text: c.label }), hx('span', { text: meta }), hx('i', { text: '+' }));
+            b.addEventListener('click', () => {
+              addLines([tplLine(c, cur)]);
+              b.classList.add('is-added');
+              setTimeout(() => b.classList.remove('is-added'), 900);
+            });
+            return b;
+          }))) : [hx('p', { class: 'st__empty', text: 'Rien dans le catalogue pour cette recherche.' })]));
+      }
+      catSearch.addEventListener('input', drawCat);
+      catSearch.addEventListener('keydown', (e) => { if (e.key === 'Escape') toggleCat(false); });
+      const catBtn = hx('button', { class: 'btn btn--ghost', type: 'button', disabled: !editable, 'aria-expanded': 'false', onclick: () => toggleCat(catPanel.hidden) }, 'Catalogue ▾');
+      function toggleCat(open) {
+        catPanel.hidden = !open;
+        catBtn.setAttribute('aria-expanded', String(open));
+        if (open) { tplPanel.hidden = true; drawCat(); catSearch.focus(); }
+      }
+      // Les modèles : ajouter leurs lignes au devis
+      const tplPanel = hx('div', { class: 'dvcat', hidden: true }, hx('div', { class: 'dvcat__list' }, D.templates.map((t) => {
+        const st = tplStats(t);
+        return hx('button', { class: 'dvcat__i', type: 'button', onclick: () => {
+          const empty = cur.lines.every(isBlankLine);
+          if (!empty && !window.confirm(`Ajouter les ${st.n} lignes du modèle « ${t.name} » à la suite du devis ?`)) return;
+          const d = t.data || {};
+          if (!cur.title && d.title) cur.title = d.title;
+          if (!cur.intro && d.intro) cur.intro = d.intro;
+          if (!cur.notes && d.notes) cur.notes = d.notes;
+          if (cur.lines.length === 1 && isBlankLine(cur.lines[0])) cur.lines = [];
+          cur.lines.push(...(d.lines || []).map((l) => tplLine(l, cur)));
+          change();
+          renderEdit();
+          toast(`Modèle « ${t.name} » ajouté.`, true);
+        } }, hx('b', { text: t.name }), hx('span', { text: [plural(st.n, 'ligne', 'lignes'), st.hours ? dvHours(st.hours) : ''].filter(Boolean).join(' · ') }), hx('i', { text: '+' }));
+      })));
+      const tplBtn = hx('button', { class: 'btn btn--ghost', type: 'button', disabled: !editable || !D.templates.length, onclick: () => { tplPanel.hidden = !tplPanel.hidden; if (!tplPanel.hidden) catPanel.hidden = true; } }, 'Modèle ▾');
+      const linesCard = hx('section', { class: 'dve__card', id: 'dve-lignes' },
         hx('h2', { class: 'st__h', text: 'Lignes' }),
-        hx('p', { class: 'st__hint', text: 'Une option est proposée au client, qui la coche ou non sur sa page : le total se met à jour pour lui. Le coût réel (location, défraiement, sous-traitance) sert à calculer la marge : le client ne le voit jamais.' }),
+        hx('p', { class: 'st__hint', text: 'Le temps et les frais (en pointillés) restent entre vous : ils donnent le prix conseillé et la rentabilité. Une option est cochée ou non par le client sur sa page. Entrée dans une désignation : nouvelle ligne ; « 2*450 » dans un nombre : le calcul est fait.' }),
         linesBox,
-        hx('div', { class: 'dve__add' }, addFree, addCat));
+        hx('div', { class: 'dve__add' },
+          hx('button', { class: 'btn btn--ghost', type: 'button', disabled: !editable, onclick: () => {
+            cur.lines.push(newItem());
+            change();
+            drawLines();
+            const last = linesBox.lastElementChild && linesBox.lastElementChild.querySelector('.dvl__label');
+            if (last) last.focus();
+          } }, '+ Ligne'),
+          hx('button', { class: 'btn btn--ghost', type: 'button', disabled: !editable, onclick: () => {
+            cur.lines.push({ kind: 'section', label: '' });
+            change();
+            drawLines();
+            const last = linesBox.lastElementChild && linesBox.lastElementChild.querySelector('input');
+            if (last) last.focus();
+          } }, '+ Titre de partie'),
+          catBtn, tplBtn),
+        catPanel, tplPanel);
 
       /* --- Conditions --- */
-      const vatSel = bind(hx('select', {}, hx('option', { value: 'franchise', text: 'Franchise (pas de TVA)' }), hx('option', { value: 'assujetti', text: 'Assujettie à la TVA' })), 'vat_mode', { onChange: () => { vatRate.disabled = cur.vat_mode !== 'assujetti' || !editable; } });
       const vatRate = inp('vat_rate', { inputmode: 'decimal' }, { num: true });
+      const vatSel = bind(hx('select', {}, hx('option', { value: 'franchise', text: 'Franchise (pas de TVA)' }), hx('option', { value: 'assujetti', text: 'Assujettie à la TVA' })), 'vat_mode', { onChange: () => { vatRate.disabled = cur.vat_mode !== 'assujetti' || !editable; } });
       vatRate.disabled = cur.vat_mode !== 'assujetti';
       const rounds = bind(hx('input', { type: 'number', min: '0', max: '20' }), 'rounds_allowed', { onChange: () => { cur.rounds_allowed = Number(cur.rounds_allowed) || 0; } });
-      const condCard = hx('section', { class: 'dve__card' },
+      const validity = inp('valid_until', { type: 'date' });
+      const plusDays = (n) => hx('button', { class: 'chip', type: 'button', disabled: !editable, onclick: () => { cur.valid_until = dvAddDays(dvToday(), n); validity.value = cur.valid_until; change(); } }, `+${n} j`);
+      const condCard = hx('section', { class: 'dve__card', id: 'dve-conditions' },
         hx('h2', { class: 'st__h', text: 'Conditions' }),
         hx('div', { class: 'dve__grid dve__grid--3' },
           fld('Remise (%)', inp('discount_pct', { inputmode: 'decimal' }, { num: true })),
           fld('Raison de la remise', inp('discount_label', { maxlength: 120, placeholder: 'Association partenaire' }), 'dve__span2'),
           fld('Acompte à la commande (%)', inp('deposit_pct', { inputmode: 'decimal' }, { num: true })),
           fld('Tours de retours compris', rounds),
-          fld('Valable jusqu\'au', inp('valid_until', { type: 'date' })),
+          hx('div', { class: 'field' }, hx('span', {}, 'Valable jusqu\'au'), validity, hx('span', { class: 'dve__chips' }, plusDays(15), plusDays(30), plusDays(60))),
           fld('TVA', vatSel),
           fld('Taux de TVA (%)', vatRate),
           hx('label', { class: 'dve__check dve__span3' }, bind(hx('input', { type: 'checkbox' }), 'auto_project'),
@@ -3291,48 +3857,54 @@
           fld(hx('span', {}, 'Notes internes ', hx('i', { text: '(jamais montrées au client)' })), area('internal_notes', 2, { maxlength: 4000 }), 'dve__span3 dve__internal')));
 
       const form = hx('div', { class: 'dve__form' }, clientBox, projectBox, linesCard, condCard);
-      if (!editable) {
-        form.querySelectorAll('input, select, textarea').forEach((x) => { if (!x.closest('.dve__internal')) x.disabled = true; });
-      }
+      if (!editable) form.querySelectorAll('input, select, textarea, .chip').forEach((x) => { if (!x.closest('.dve__internal')) x.disabled = true; });
 
       /* --- Le panneau de droite --- */
       const side = hx('aside', { class: 'dve__side' });
       const mailsEl = q ? mailsBlock(q) : null;
-      refreshSide = () => drawSide(side, q, editable, mailsEl);
-      drawSide(side, q, editable, mailsEl);
+      refreshSide = () => drawSide(side, mailsEl);
+      drawSide(side, mailsEl);
 
+      const nav = hx('nav', { class: 'dve__nav', 'aria-label': 'Parties du devis' },
+        [['dve-client', 'Client'], ['dve-projet', 'Projet'], ['dve-lignes', 'Lignes'], ['dve-conditions', 'Conditions']].map(([id, l]) =>
+          hx('button', { class: 'chip', type: 'button', onclick: () => document.getElementById(id).scrollIntoView({ behavior: 'smooth', block: 'start' }) }, l)));
       const head = hx('div', { class: 'dve__head' },
         hx('button', { class: 'link', type: 'button', onclick: back }, '← Tous les devis'),
         hx('h2', { class: 'dve__title' }, cur.number || 'Nouveau devis', ' ', hx('span', { class: 'pcard__status', 'data-tone': stTone, text: stLabel })),
         !editable ? hx('p', { class: 'dve__lock', text: cur.status === 'cancelled' || cur.status === 'refused' ? 'Ce devis est clos : rouvrez-le pour le modifier.' : 'Ce devis est accepté : il ne change plus (seules les notes internes restent modifiables).' }) : null,
-        editable && ['sent', 'viewed'].includes(cur.status) ? hx('p', { class: 'dve__lock is-warn', text: `Le client voit déjà ce devis : vos changements apparaîtront au même lien (nouvelle révision). Pensez à le lui renvoyer.` }) : null);
+        editable && ['sent', 'viewed'].includes(cur.status) ? hx('p', { class: 'dve__lock is-warn', text: 'Le client voit déjà ce devis : vos changements apparaîtront au même lien (nouvelle révision) dès que vous enregistrez. Pensez à le lui renvoyer.' }) : null,
+        nav);
 
-      pane.replaceChildren(head, hx('div', { class: `dve${editable ? '' : ' is-locked'}` }, form, side));
-      markDirty();
+      put(pane, head, hx('div', { class: `dve${editable ? '' : ' is-locked'}` }, form, side));
+      markSaveState();
     }
 
-    function drawSide(side, q, editable, mailsEl) {
+    // Quitter la fiche pour un autre onglet (depuis un bouton de la fiche)
+    function leaveEditorSoft() {
+      return leaveEditor();
+    }
+
+    function drawSide(side, mailsEl) {
+      const q = cur.id ? byId(cur.id) : null;
+      const editable = DV_EDITABLE.includes(cur.status);
       const t = dvTotals(cur.lines, cur);
       const ttc = cur.vat_mode === 'assujetti';
       const rows = [];
-      if (t.discount) { rows.push(['Sous-total', eur(t.subtotal)]); rows.push([`Remise ${dvPct(dvNum(cur.discount_pct))}`, `−${eur(t.discount)}`]); }
-      if (ttc) { rows.push(['Total HT', eur(t.net)]); rows.push([`TVA ${dvPct(dvNum(cur.vat_rate))}`, eur(t.vat)]); }
+      if (t.discount) { rows.push(['Sous-total', eur(t.subtotal)]); rows.push([`Remise ${dvPct(numOr(cur.discount_pct, 0))}`, `−${eur(t.discount)}`]); }
+      if (ttc) { rows.push(['Total HT', eur(t.net)]); rows.push([`TVA ${dvPct(numOr(cur.vat_rate, 0))}`, eur(t.vat)]); }
       rows.push([ttc ? 'Total TTC' : 'Total', eur(t.total), 'is-total']);
-      if (t.deposit) rows.push([`Acompte ${dvPct(dvNum(cur.deposit_pct))}`, eur(t.deposit), 'is-soft']);
+      if (t.deposit) rows.push([`Acompte ${dvPct(numOr(cur.deposit_pct, 0))}`, eur(t.deposit), 'is-soft']);
       if (t.options_left) rows.push(['Options non cochées', `+${eur(t.options_left)}`, 'is-soft']);
       const totals = hx('table', { class: 'dve__sum' }, hx('tbody', {}, rows.map(([a, b, c]) => hx('tr', { class: c || '' }, hx('td', { text: a }), hx('td', { text: b })))));
-      const margin = t.margin === null
-        ? hx('p', { class: 'dve__margin is-empty', text: 'Marge : saisissez le coût réel des lignes pour la voir.' })
-        : hx('p', { class: `dve__margin${t.margin < 0 ? ' is-neg' : ''}` }, hx('span', { text: 'Marge (équipe seulement)' }),
-          hx('b', { text: eur(t.margin) }), `${t.net ? Math.round((t.margin / t.net) * 100) : 0} % du HT · coût réel ${eur(t.cost)}`);
 
-      const btn = (txt, fn, cls = 'btn btn--ghost', dis = false) => hx('button', { class: cls, type: 'button', disabled: dis || busy, onclick: fn }, txt);
+      const btn = (txt, fn, cls = 'btn btn--ghost', dis = false) => hx('button', { class: cls, type: 'button', disabled: dis, onclick: fn }, txt);
       const acts = [];
       const st = cur.status;
-      if (editable) acts.push(btn(cur.id ? 'Enregistrer' : 'Créer le devis', () => save(), dirty || !cur.id ? 'btn btn--rec' : 'btn', !dirty && !!cur.id));
-      else if (dirty) acts.push(btn('Enregistrer les notes internes', () => save(), 'btn btn--rec'));
+      if (!cur.id) acts.push(btn('Créer le devis', () => save(), 'btn btn--rec'));
+      else if (editable && st !== 'draft') acts.push(btn('Enregistrer', () => save(), dirty ? 'btn btn--rec' : 'btn', !dirty));
+      else if (!editable && dirty) acts.push(btn('Enregistrer les notes internes', () => save(), 'btn btn--rec'));
       if (DV_EDITABLE.includes(st)) {
-        acts.push(btn('Aperçu', preview));
+        acts.push(btn('Aperçu en direct ↗', preview));
         if (st !== 'expired') {
           acts.push(btn(st === 'draft' ? 'Envoyer au client' : 'Renvoyer le mail', sendQuote, st === 'draft' ? 'btn' : 'btn btn--ghost'));
           acts.push(btn('Copier le lien du devis', copyLink));
@@ -3341,22 +3913,111 @@
       }
       if (q && ['sent', 'viewed', 'accepted', 'invoiced', 'paid', 'refused', 'expired'].includes(st)) acts.push(btn('Page du client ↗', () => window.open(`../devis/?t=${q.public_token}&equipe`, '_blank', 'noopener')));
       if (q) acts.push(btn('Dupliquer', duplicate));
+      acts.push(btn('Enregistrer comme modèle…', saveAsTemplate));
       if (st === 'accepted' && q && !invOf(q.id).some((i) => i.kind !== 'avoir' && !i.cancelled_at)) acts.push(btn('Revenir sur l\'accord…', () => setStatus('unaccept')));
       if (['refused', 'cancelled', 'expired'].includes(st) && q) acts.push(btn('Rouvrir en brouillon', () => setStatus('reopen')));
       if (q && ['draft', 'sent', 'viewed', 'expired', 'accepted'].includes(st) && !(st === 'draft' && !q.sent_at)) acts.push(btn('Annuler le devis…', () => setStatus('cancel'), 'btn btn--ghost dv__danger'));
       if (q && st === 'draft' && !q.sent_at) acts.push(btn('Supprimer le brouillon…', () => setStatus('delete'), 'btn btn--ghost dv__danger'));
 
       const blocks = [
-        hx('div', { class: 'dve__box' }, totals, margin,
-          editable || dirty ? hx('p', { class: 'pf__state', 'data-dv-dirty': '' }) : null,
-          hx('div', { class: 'dve__acts' }, acts)),
+        hx('div', { class: 'dve__box' }, totals, hx('p', { class: 'pf__state', 'data-dv-dirty': '' }), hx('div', { class: 'dve__acts' }, acts)),
+        profitBlock(t, editable),
       ];
-
+      const ex = exchangesBlock(q);
+      if (ex) blocks.push(ex);
       if (q && ['accepted', 'invoiced', 'paid'].includes(st)) blocks.push(projectBlock(q), invoicesBlock(q));
       if (q) blocks.push(followBlock(q), mailsEl);
-      side.replaceChildren(...blocks);
-      const d = $('[data-dv-dirty]', side);
-      if (d) { d.textContent = dirty ? 'Changements non enregistrés' : (cur.id ? 'Tout est enregistré' : 'Pas encore enregistré'); d.classList.toggle('is-dirty', dirty || !cur.id); }
+      put(side, ...blocks);
+      markSaveState();
+    }
+
+    // La rentabilité : coût de revient, marge, ce que le devis paie de l'heure, prix conseillé (équipe seulement)
+    function profitBlock(t, editable) {
+      const r = ratesOf(cur);
+      const box = hx('div', { class: 'dve__box dvp' }, hx('h3', { class: 'st__h', text: 'Rentabilité · équipe seulement' }));
+      let advised = 0;
+      let hasAdv = false;
+      for (const l of cur.lines) {
+        if (l.kind === 'section' || (l.optional && !l.included)) continue;
+        const qn = numOr(l.qty, 1);
+        const s = dvSuggest(l, r);
+        if (s !== null) { advised += qn * s; hasAdv = true; } else advised += qn * numOr(l.unit_price, 0);
+      }
+      advised = dvR2(advised);
+      if (t.hours === null && t.cost === null) {
+        box.append(hx('p', { class: 'dve__p', text: 'Indiquez le temps passé et les frais réels de chaque ligne (champs en pointillés) : vous verrez ce que ce devis vous paie de l\'heure, et le prix conseillé.' }));
+      } else {
+        const rows = [];
+        if (t.hours !== null) rows.push(['Temps estimé', dvHours(t.hours)]);
+        if (t.cost !== null) rows.push(['Coût de revient', eur(t.cost), [t.cost_time !== null ? `temps ${eur0(t.cost_time)}` : '', t.cost_direct !== null ? `frais ${eur0(t.cost_direct)}` : ''].filter(Boolean).join(' + ')]);
+        if (t.margin !== null) rows.push(['Marge', eur(t.margin), t.net ? `${Math.round((t.margin / t.net) * 100)} % du ${cur.vat_mode === 'assujetti' ? 'HT' : 'total'}` : '']);
+        box.append(hx('dl', { class: 'dvp__dl' }, rows.map(([a, b, c]) => [hx('dt', { text: a }), hx('dd', {}, hx('b', { text: b }), c ? hx('small', { text: c }) : null)])));
+        if (t.hour_rate !== null) {
+          const tone = r.cost !== null && t.hour_rate < r.cost ? 'bad' : r.sell !== null && t.hour_rate < r.sell * 0.98 ? 'mid' : r.sell !== null ? 'good' : '';
+          box.append(hx('div', { class: `dvp__rate is-${tone || 'none'}` },
+            hx('span', { text: 'Ce devis vous paie' }), hx('b', { text: `${eur0(t.hour_rate)}/h` }),
+            hx('small', { text: [r.sell !== null ? `objectif ${eur0(r.sell)}/h` : '', r.cost !== null ? `coût ${eur0(r.cost)}/h` : ''].filter(Boolean).join(' · ') || 'réglez vos tarifs pour comparer' })));
+        }
+        // Jauge : le prix du devis face au coût de revient et au prix conseillé
+        if (t.cost !== null || hasAdv) {
+          const max = Math.max(t.net, advised, t.cost || 0, 1) * 1.1;
+          const pos = (x) => `${Math.max(0, Math.min(100, (x / max) * 100))}%`;
+          const fill = hx('span', { class: 'dvp__fill' });
+          fill.style.width = pos(t.net);
+          const marks = [];
+          if (t.cost !== null) { const m = hx('span', { class: 'dvp__mark is-cost', title: `Coût de revient ${eur(t.cost)}` }, hx('i', { text: 'coût' })); m.style.left = pos(t.cost); marks.push(m); }
+          if (hasAdv) { const m = hx('span', { class: 'dvp__mark is-adv', title: `Prix conseillé ${eur(advised)}` }, hx('i', { text: 'conseillé' })); m.style.left = pos(advised); marks.push(m); }
+          box.append(hx('div', { class: `dvp__gauge${t.cost !== null && t.net < t.cost ? ' is-bad' : hasAdv && t.net < advised * 0.98 ? ' is-mid' : ''}` }, fill, marks));
+        }
+      }
+      if (hasAdv && Math.abs(advised - t.subtotal) > 0.5) {
+        box.append(hx('p', { class: 'dve__p dvp__adv' }, 'Prix conseillé : ', hx('b', { text: eur(advised) }), cur.vat_mode === 'assujetti' ? ' HT' : '', ` (vous êtes à ${eur(t.subtotal)}).`));
+        if (editable) box.append(hx('button', { class: 'btn', type: 'button', onclick: () => applySuggestions(true) }, 'Appliquer les prix conseillés'));
+      }
+      // Les taux du devis
+      const rateIn = (k, label) => {
+        const e = hx('input', { type: 'text', inputmode: 'decimal', autocomplete: 'off', value: dvNumTxt(cur[k]), 'aria-label': label, disabled: !editable, placeholder: '—' });
+        e.addEventListener('change', () => { const v = dvNum(e.value); cur[k] = v === null || Number.isNaN(v) ? '' : dvNumTxt(dvR2(v)); change(); });
+        return e;
+      };
+      const pCost = pr().cost_hour;
+      const pSell = pr().sell_hour;
+      const differs = (pCost !== null && pCost !== undefined && numOr(cur.cost_rate, null) !== Number(pCost)) || (pSell !== null && pSell !== undefined && numOr(cur.sell_rate, null) !== Number(pSell));
+      const ratesNote = !hasRates() ? hx('p', { class: 'dve__small' }, 'Pas encore de tarifs. ', hx('button', { class: 'link', type: 'button', onclick: () => { if (leaveEditorSoft()) setTab('pricing'); } }, 'Régler mes tarifs →'))
+        : differs && editable ? hx('p', { class: 'dve__small' }, `Tarifs actuels : ${eur0(pCost)} et ${eur0(pSell)}/h. `, hx('button', { class: 'link', type: 'button', onclick: () => { cur.cost_rate = dvNumTxt(pCost); cur.sell_rate = dvNumTxt(pSell); change(); renderEdit(); } }, 'Les reprendre')) : null;
+      box.append(hx('div', { class: 'dvp__rates' },
+        hx('label', {}, hx('span', { text: 'Coût d\'une heure' }), rateIn('cost_rate', 'Coût d\'une heure (€)'), hx('i', { text: '€/h' })),
+        hx('label', {}, hx('span', { text: 'Taux de vente' }), rateIn('sell_rate', 'Taux de vente (€ par heure)'), hx('i', { text: '€/h' }))));
+      if (ratesNote) box.append(ratesNote);
+      return box;
+    }
+
+    function applySuggestions(all) {
+      const r = ratesOf(cur);
+      let n = 0;
+      cur.lines.forEach((l) => {
+        if (l.kind === 'section') return;
+        const s = dvSuggest(l, r);
+        if (s === null) return;
+        const p = dvNum(l.unit_price);
+        if (all || p === null || p === 0) { if (p !== s) n += 1; l.unit_price = dvNumTxt(s); }
+      });
+      if (!n) { toast('Les prix sont déjà les prix conseillés.'); return; }
+      change();
+      renderEdit();
+      toast(`${plural(n, 'prix mis à jour', 'prix mis à jour')}.`, true);
+    }
+
+    function exchangesBlock(q) {
+      const msgs = cur.messages || [];
+      const canRemind = q && ['sent', 'viewed'].includes(cur.status) && q.client.email;
+      if (!msgs.length && !canRemind) return null;
+      return hx('div', { class: 'dve__box' }, hx('h3', { class: 'st__h', text: 'Échanges' }),
+        msgs.length ? hx('ol', { class: 'dvm' }, msgs.slice().reverse().map((m) => hx('li', { class: m.from === 'client' ? 'is-client' : '' },
+          hx('span', { class: 'dvm__who', text: `${m.from === 'client' ? 'Demande du client' : `Relance${m.by ? ` par ${m.by}` : ''}`} · ${dvWhen(m.at)}` }),
+          hx('p', { class: 'dvm__text', text: m.text })))) : hx('p', { class: 'dve__p', text: 'Pas encore d\'échange sur ce devis.' }),
+        canRemind ? hx('div', { class: 'dve__acts' }, hx('button', { class: 'btn btn--ghost', type: 'button', onclick: remind }, 'Relancer le client…')) : null,
+        q && q.reminded_at ? hx('p', { class: 'dve__small', text: `Dernière relance : ${dvWhen(q.reminded_at)}` }) : null);
     }
 
     function projectBlock(q) {
@@ -3422,12 +4083,12 @@
     function mailsBlock(q) {
       const box = hx('ul', { class: 'mlog dve__mlog' }, hx('li', {}, hx('span', { class: 'mlog__what', text: 'Chargement…' })));
       api.rpc('mail_log_recent', { p: q.id }).then((rows) => {
-        if (!rows || !rows.length) { box.replaceChildren(hx('li', {}, hx('span', { class: 'mlog__what', text: 'Aucun mail pour ce devis.' }))); return; }
-        box.replaceChildren(...rows.map((m) => hx('li', {},
+        if (!rows || !rows.length) { put(box, hx('li', {}, hx('span', { class: 'mlog__what', text: 'Aucun mail pour ce devis.' }))); return; }
+        put(box, ...rows.map((m) => hx('li', {},
           hx('span', { class: 'mlog__at', text: `${day(m.sent_at)} ${hour(m.sent_at)}` }),
-          hx('span', { class: 'mlog__what', text: `${m.subject} → ${(m.recipients || []).join(', ')} · ${m.status}` }),
-          m.can_resend ? hx('button', { class: 'link', type: 'button', onclick: () => act('Envoi', () => api.rpc('resend_mail', { p_id: m.id }), 'Mail renvoyé.').then(refreshAll) }, 'Renvoyer') : hx('span'))));
-      }).catch(() => box.replaceChildren(hx('li', {}, hx('span', { class: 'mlog__what', text: 'Journal indisponible.' }))));
+          m.can_resend ? hx('button', { class: 'link', type: 'button', onclick: () => act('Envoi', () => api.rpc('resend_mail', { p_id: m.id }), 'Mail renvoyé.').then(refreshAll) }, 'Renvoyer') : hx('span'),
+          hx('span', { class: 'mlog__what', text: `${m.subject} → ${(m.recipients || []).join(', ')} · ${m.status}` }))));
+      }).catch(() => put(box, hx('li', {}, hx('span', { class: 'mlog__what', text: 'Journal indisponible.' }))));
       return hx('div', { class: 'dve__box' }, hx('h3', { class: 'st__h', text: 'Mails' }), box);
     }
 
@@ -3435,58 +4096,39 @@
       try { await reload(); } catch (e) { toast(fr(e)); return; }
       if (cur && cur.id) {
         const q = byId(cur.id);
-        if (!q) { back(); return; }
+        if (!q) { dirty = false; back(); return; }
         if (!dirty) cur = fromRow(q);
-        else { cur.status = q.status; }
+        else { cur.status = q.status; cur.messages = q.messages || []; }
         renderEdit();
       }
     }
 
-    // Toujours enregistrer avant d'envoyer, d'accepter ou de montrer
-    async function ensureSaved() {
-      if (!cur.id || dirty) return save({ quiet: true });
-      return true;
-    }
-
-    function preview() {
-      const t = dvTotals(cur.lines, cur);
-      const p = payload();
-      const view = {
-        number: cur.number || 'D-…', status: 'draft', revision: cur.revision || 0, title: p.title, event_date: p.event_date || null,
-        event_place: p.event_place, intro: p.intro, notes: p.notes, rounds_allowed: Number(p.rounds_allowed) || 0, valid_until: p.valid_until,
-        date: new Date().toISOString(), client: { org: p.client.org, name: p.client.name, address: p.client.address, siren: p.client.siren, is_pro: p.client.is_pro },
-        lines: p.lines.map(({ unit_cost: _c, ...l }) => l), discount_pct: p.discount_pct, discount_label: p.discount_label, deposit_pct: p.deposit_pct ?? 0,
-        vat_mode: p.vat_mode, vat_rate: p.vat_rate ?? 0, totals: { ...t, cost: undefined, margin: undefined }, invoices: [],
-        org: D.org,
-      };
-      try { localStorage.setItem('bz-devis-apercu', JSON.stringify(view)); } catch (e) { toast('Aperçu impossible dans ce navigateur.'); return; }
-      window.open('../devis/?apercu', '_blank');
-    }
-
+    /* ---------- Les actions de la fiche ---------- */
     async function sendQuote() {
       const err = check();
       if (err) { toast(err); return; }
       if (!String(cur.client.email || '').trim()) { toast('Ajoutez l\'email du client pour lui envoyer le devis (ou utilisez « Copier le lien »).'); return; }
+      const t = dvTotals(cur.lines, cur);
+      const empty = cur.lines.filter((l) => l.kind !== 'section' && String(l.label || '').trim() && !numOr(l.unit_price, 0));
       const ok = await ask({
         title: cur.status === 'draft' ? 'Envoyer le devis' : 'Renvoyer le devis',
-        text: `Un mail part à ${cur.client.email.trim()} avec le lien du devis (${eur(dvTotals(cur.lines, cur).total)}). Il pourra le lire, choisir les options et donner son accord en ligne.`,
+        text: `Un mail part à ${cur.client.email.trim()} avec le lien du devis (${eur(t.total)}). Il pourra le lire, choisir les options et donner son accord en ligne.${empty.length ? ` Attention : ${plural(empty.length, 'ligne est', 'lignes sont')} à 0 € (${empty.map((l) => l.label).slice(0, 3).join(', ')}).` : ''}`,
         ok: 'Envoyer',
       });
       if (!ok || !(await ensureSaved())) return;
-      const r = await act('Envoi', () => api.rpc('quote_send', { p_id: cur.id }), 'Devis envoyé au client.');
-      if (r) await refreshAll();
+      if (await act('Envoi', () => api.rpc('quote_send', { p_id: cur.id }), 'Devis envoyé au client.')) await refreshAll();
     }
 
     async function copyLink() {
       if (!(await ensureSaved())) return;
       const link = await act('Lien', () => api.rpc('quote_mark_sent', { p_id: cur.id }));
-      if (!link) return;
+      if (!link || link === true) return;
       try { await navigator.clipboard.writeText(link); toast('Lien copié : collez-le au client (mail, WhatsApp…). Le devis est marqué « envoyé ».', true); } catch (e) { window.prompt('Lien du devis :', link); }
       await refreshAll();
     }
 
     async function markAccepted() {
-      const opts = cur.lines.filter((l) => l.optional && l.included).map((l) => l.label);
+      const opts = cur.lines.filter((l) => l.kind !== 'section' && l.optional && l.included).map((l) => l.label);
       const r = await ask({
         title: 'Marquer accepté',
         text: `Pour un accord donné hors du lien (devis signé sur papier, mail…). Options retenues : celles cochées d'office${opts.length ? ` (${opts.join(', ')})` : ' (aucune)'}. ${cur.auto_project ? 'L\'espace client du projet est créé.' : ''} Aucun mail ne part.`,
@@ -3497,10 +4139,50 @@
       if (await act('Accord', () => api.rpc('quote_mark_accepted', { p_id: cur.id, p_name: r.name }), 'Devis marqué accepté.')) await refreshAll();
     }
 
+    async function remind() {
+      const first = String(cur.client.name || '').trim().split(/\s+/)[0] || '';
+      const r = await ask({
+        title: 'Relancer le client',
+        text: `Le mail part à ${cur.client.email}, avec le lien du devis. Il est noté dans les échanges.`,
+        fields: [{
+          key: 'text', type: 'textarea', rows: 9, max: 3000, label: 'Votre message',
+          value: `Bonjour${first ? ` ${first}` : ''},\n\nJe me permets de revenir vers vous au sujet de notre devis${cur.title ? ` pour « ${cur.title} »` : ''}. Avez-vous pu le regarder ?\n\nNous restons disponibles pour en parler, ou pour l'ajuster à votre budget.\n\nBelle journée,\n${me.name || 'L\'équipe'} · BORDZZ.`,
+        }],
+        ok: 'Envoyer la relance',
+      });
+      if (!r) return;
+      if (r.text.length < 3) { toast('Écrivez le message de relance.'); return; }
+      if (!(await ensureSaved())) return;
+      if (await act('Relance', () => api.rpc('quote_remind', { p_id: cur.id, p_text: r.text }), 'Relance envoyée.')) await refreshAll();
+    }
+
+    async function saveAsTemplate() {
+      const r = await ask({
+        title: 'Enregistrer comme modèle',
+        text: 'Le modèle garde les lignes (avec leur temps et leurs frais), les titres de partie, l\'introduction et les remarques. Jamais le client.',
+        fields: [
+          { key: 'name', label: 'Nom du modèle', value: cur.title || '', max: 120 },
+          { key: 'description', label: 'En une phrase', type: 'textarea', rows: 2, max: 500 },
+          { key: 'prices', type: 'checkbox', label: 'Garder les prix (sinon, ils seront recalculés avec les tarifs à chaque devis)', value: false },
+        ],
+        ok: 'Créer le modèle',
+      });
+      if (!r) return;
+      if (!r.name) { toast('Donnez un nom au modèle.'); return; }
+      const p = payload();
+      const data = {
+        title: p.title, intro: p.intro, notes: p.notes, rounds_allowed: Number(p.rounds_allowed) || 0, deposit_pct: p.deposit_pct === '' ? undefined : p.deposit_pct,
+        lines: p.lines.map((l) => (l.kind === 'section' ? l : { ...l, unit_price: r.prices ? l.unit_price : undefined, included: l.optional ? l.included : undefined })),
+      };
+      const sort = D.templates.reduce((m, x) => Math.max(m, Number(x.sort) || 0), 0) + 10;
+      if (await act('Modèle', () => api.insert('quote_templates', { name: r.name, description: r.description, data, sort }), `Modèle « ${r.name} » créé : il apparaît dans « Nouveau devis ».`)) await reload();
+    }
+
     async function duplicate() {
+      if (savingP) await savingP;
       if (dirty && !window.confirm('Des changements ne sont pas enregistrés : la copie part de la version enregistrée. Continuer ?')) return;
       const id = await act('Copie', () => api.rpc('quote_duplicate', { p_id: cur.id }), 'Copie créée : nouveau numéro, nouveau lien, en brouillon.');
-      if (!id) return;
+      if (!id || id === true) return;
       await reload();
       dirty = false;
       openQuote(id);
@@ -3517,7 +4199,7 @@
       if (!ok) return;
       if (!(await act('Mise à jour', () => api.rpc('quote_set_status', { p_id: cur.id, p_action: action }), action === 'delete' ? 'Brouillon supprimé.' : 'C\'est fait.'))) return;
       dirty = false;
-      if (action === 'delete') { await reload(); back(); return; }
+      if (action === 'delete') { await reload(); cur = null; history.pushState(null, '', '?devis'); setTab('quotes', { push: false }); return; }
       await refreshAll();
     }
 
@@ -3531,7 +4213,7 @@
       });
       if (!r) return;
       const res = await act('Facture', () => api.rpc('invoice_create', { p_quote: q.id, p_kind: kind, p_send: !!r.send }));
-      if (res) { toast(`Facture ${res.number} créée${r.send ? ' et envoyée' : ''}.`, true); await refreshAll(); }
+      if (res && res !== true) { toast(`Facture ${res.number} créée${r.send ? ' et envoyée' : ''}.`, true); await refreshAll(); }
     }
 
     async function markPaid(i) {
@@ -3559,7 +4241,153 @@
       if (!r) return;
       if (r.reason.length < 3) { toast('Indiquez la raison de l\'annulation.'); return; }
       const res = await act('Avoir', () => api.rpc('invoice_cancel', { p_id: i.id, p_reason: r.reason }));
-      if (res) { toast(`Avoir ${res.number} créé.`, true); await refreshAll(); }
+      if (res && res !== true) { toast(`Avoir ${res.number} créé.`, true); await refreshAll(); }
+    }
+
+    /* ======================================================================
+       TARIFS : ce que coûte une heure de travail, et le taux à vendre
+       ====================================================================== */
+    function renderPricing() {
+      const pane = panes.pricing;
+      const m = prModel(pr().model);
+      if (!pr().model || !Object.keys(pr().model).length) {
+        // Première fois : on reprend le délai, l'acompte… rien d'autre
+        m.hours_day = dvNumTxt(pr().hours_day || 7);
+      }
+      let dirtyP = false;
+      const saveBtn = hx('button', { class: 'btn btn--rec', type: 'button', disabled: true }, 'Enregistrer mes tarifs');
+      const res = hx('div', { class: 'prc__res-in' });
+      const touched = () => { dirtyP = true; saveBtn.disabled = false; drawRes(); };
+      const num = (obj, k, attrs = {}) => {
+        const e = hx('input', { type: 'text', inputmode: 'decimal', autocomplete: 'off', value: obj[k] ?? '', ...attrs });
+        e.addEventListener('input', () => { obj[k] = e.value; touched(); });
+        e.addEventListener('blur', () => { const v = dvNum(e.value); if (dvIsCalc(e.value) && v !== null && !Number.isNaN(v)) { e.value = dvNumTxt(dvR2(v)); obj[k] = e.value; touched(); } });
+        return e;
+      };
+      const txt = (obj, k, attrs = {}) => {
+        const e = hx('input', { type: 'text', autocomplete: 'off', value: obj[k] ?? '', ...attrs });
+        e.addEventListener('input', () => { obj[k] = e.value; touched(); });
+        return e;
+      };
+      const sub = (el) => hx('p', { class: 'prc__sub' }, el);
+      const subs = {};
+      const fixedBox = hx('div', { class: 'prc__rows' });
+      const drawFixed = () => put(fixedBox, ...m.fixed.map((r, i) => {
+        const per = hx('select', { 'aria-label': 'Par' }, hx('option', { value: 'mois', text: 'par mois' }), hx('option', { value: 'an', text: 'par an' }));
+        per.value = r.per === 'mois' ? 'mois' : 'an';
+        per.addEventListener('change', () => { r.per = per.value; touched(); });
+        return hx('div', { class: 'prc__row' }, txt(r, 'label', { 'aria-label': 'Charge', maxlength: 120 }), num(r, 'amount', { placeholder: '0', 'aria-label': 'Montant' }), hx('i', { text: '€' }), per,
+          hx('button', { class: 'dvl__tool', type: 'button', title: 'Retirer', 'aria-label': 'Retirer', onclick: () => { m.fixed.splice(i, 1); drawFixed(); touched(); } }, '×'));
+      }));
+      drawFixed();
+      const gearBox = hx('div', { class: 'prc__rows' });
+      const drawGear = () => put(gearBox, ...m.gear.map((r, i) => hx('div', { class: 'prc__row prc__row--gear' },
+        txt(r, 'label', { 'aria-label': 'Matériel', maxlength: 120 }),
+        num(r, 'price', { placeholder: '0', 'aria-label': 'Prix d\'achat' }), hx('i', { text: '€ sur' }),
+        num(r, 'years', { 'aria-label': 'Durée de vie (ans)' }), hx('i', { text: 'ans' }),
+        hx('button', { class: 'dvl__tool', type: 'button', title: 'Retirer', 'aria-label': 'Retirer', onclick: () => { m.gear.splice(i, 1); drawGear(); touched(); } }, '×'))));
+      drawGear();
+      const field = (label, input, hint) => hx('label', { class: 'field prc__f' }, hx('span', {}, label, hint ? hx('i', { text: ` ${hint}` }) : null), input);
+      const roundSel = hx('select', {}, [['1', 'à l\'euro près'], ['5', 'à 5 € près'], ['10', 'à 10 € près'], ['50', 'à 50 € près']].map(([v, l]) => hx('option', { value: v, text: l })));
+      roundSel.value = String(m.round_to || '5');
+      roundSel.addEventListener('change', () => { m.round_to = roundSel.value; touched(); });
+
+      subs.fixed = hx('b');
+      subs.gear = hx('b');
+      subs.pay = hx('b');
+      subs.hours = hx('b');
+      const form = hx('div', { class: 'prc__form' },
+        hx('section', { class: 'dve__card' }, hx('h2', { class: 'st__h', text: '1. Les charges de l\'année' }),
+          hx('p', { class: 'st__hint', text: 'Tout ce que l\'association paie, qu\'il y ait des tournages ou non. Un montant au mois est compté douze fois.' }),
+          fixedBox,
+          hx('button', { class: 'link', type: 'button', onclick: () => { m.fixed.push({ label: '', amount: '', per: 'mois' }); drawFixed(); touched(); } }, '+ Ajouter une charge'),
+          sub(['Charges : ', subs.fixed, ' par an'])),
+        hx('section', { class: 'dve__card' }, hx('h2', { class: 'st__h', text: '2. Le matériel' }),
+          hx('p', { class: 'st__hint', text: 'Ce que vous avez acheté (ou allez acheter), divisé par le nombre d\'années où il servira : c\'est ce qu\'il faut mettre de côté chaque année pour le remplacer.' }),
+          gearBox,
+          hx('button', { class: 'link', type: 'button', onclick: () => { m.gear.push({ label: '', price: '', years: '4' }); drawGear(); touched(); } }, '+ Ajouter du matériel'),
+          sub(['Matériel : ', subs.gear, ' par an'])),
+        hx('section', { class: 'dve__card' }, hx('h2', { class: 'st__h', text: '3. Ce que vous voulez gagner' }),
+          hx('p', { class: 'st__hint', text: 'Ce que vous voulez vous verser (salaire, défraiement…). Laissez vide si personne n\'est payé : le taux couvrira alors les charges et le matériel.' }),
+          hx('div', { class: 'dve__grid dve__grid--4' },
+            field('Personnes', num(m, 'people')),
+            field('Par personne et par mois', num(m, 'pay_month', { placeholder: '0' }), '(€)'),
+            field('Mois par an', num(m, 'pay_months')),
+            field('Charges sociales', num(m, 'social_pct'), '(% ; 0 si pas salarié)')),
+          sub(['Rémunération : ', subs.pay, ' par an'])),
+        hx('section', { class: 'dve__card' }, hx('h2', { class: 'st__h', text: '4. Le temps vendu' }),
+          hx('p', { class: 'st__hint', text: 'On ne vend pas toutes ses heures : préparation des devis, admin, prospection, formation, projets perso… La part vendue est souvent autour de la moitié.' }),
+          hx('div', { class: 'dve__grid dve__grid--3' },
+            field('Jours de travail par an et par personne', num(m, 'days_year')),
+            field('Heures par jour', num(m, 'hours_day')),
+            field('Part du temps vendue aux clients', num(m, 'billable_pct'), '(%)')),
+          sub(['Temps vendu : ', subs.hours, ' par an'])),
+        hx('section', { class: 'dve__card' }, hx('h2', { class: 'st__h', text: '5. Marge, frais et arrondis' }),
+          hx('div', { class: 'dve__grid dve__grid--4' },
+            field('Marge (réserve, projets, imprévus)', num(m, 'margin_pct'), '(%)'),
+            field('Majoration des frais refacturés', num(m, 'frais_markup'), '(%)'),
+            field('Arrondir les prix conseillés', roundSel),
+            field('Taux de vente choisi', num(m, 'sell_override', { placeholder: 'le taux conseillé' }), '(€/h, facultatif)'))));
+
+      const sim = { days: '6' };
+      function drawRes() {
+        const c = prCompute(m);
+        subs.fixed.textContent = eur0(c.fixed);
+        subs.gear.textContent = eur0(c.gear);
+        subs.pay.textContent = eur0(c.pay);
+        subs.hours.textContent = `${Math.round(c.hours).toLocaleString('fr-FR')} h (≈ ${dvHours(c.weekly)} par personne et par semaine)`;
+        const share = (x) => (c.total ? `${(x / c.total) * 100}%` : '0%');
+        const bar = hx('div', { class: 'prc__bar' },
+          ...[['fixed', c.fixed], ['gear', c.gear], ['pay', c.pay]].map(([k, v]) => { const s = hx('span', { class: `is-${k}` }); s.style.width = share(v); return s; }));
+        const simIn = hx('input', { type: 'text', inputmode: 'decimal', value: sim.days, 'aria-label': 'Jours vendus par mois' });
+        const simOut = hx('p', { class: 'prc__simout' });
+        const drawSim = () => {
+          const d = numOr(sim.days, 0);
+          const ca = d * c.sell * c.hd;
+          const left = ca - c.total / 12;
+          put(simOut, 'Chiffre d\'affaires ', hx('b', { text: eur0(ca) }), ' · charges ', hx('b', { text: eur0(c.total / 12) }), ' · reste ',
+            hx('b', { class: left < 0 ? 'is-neg' : 'is-pos', text: eur0(left) }), ' par mois');
+        };
+        simIn.addEventListener('input', () => { sim.days = simIn.value; drawSim(); });
+        drawSim();
+        const big = (l, v, s, cls = '') => hx('div', { class: `prc__big ${cls}` }, hx('span', { text: l }), hx('b', { text: v }), s ? hx('small', { text: s }) : null);
+        put(res, 
+          c.hours > 0 && c.total > 0 ? null : hx('p', { class: 'dve__p', text: 'Remplissez au moins les charges ou la rémunération, et le temps vendu : le calcul se fait en direct.' }),
+          big('Une heure vous coûte', `${eur(c.cost)}`, 'coût de revient : en dessous, vous perdez de l\'argent'),
+          big('Taux horaire conseillé', `${eur0(c.advised)}/h`, `coût + ${dvPct(numOr(m.margin_pct, 0))} de marge`, 'is-main'),
+          numOr(m.sell_override, 0) > 0 ? big('Taux choisi pour les devis', `${eur0(c.sell)}/h`, c.sell < c.cost ? 'attention : sous le coût de revient' : '', c.sell < c.cost ? 'is-bad' : '') : null,
+          hx('div', { class: 'prc__pair' },
+            big('Journée', eur0(c.sell * c.hd), `${dvHours(c.hd)} vendues`),
+            big('Demi-journée', eur0((c.sell * c.hd) / 2))),
+          hx('dl', { class: 'dvp__dl' },
+            hx('dt', { text: 'Charges de l\'année' }), hx('dd', {}, hx('b', { text: eur0(c.total) })),
+            hx('dt', { text: 'Chiffre d\'affaires à viser' }), hx('dd', {}, hx('b', { text: eur0(c.target) }), hx('small', { text: `${eur0(c.target / 12)} par mois` })),
+            hx('dt', { text: 'Point mort' }), hx('dd', {}, hx('b', { text: c.breakeven !== null ? `${(Math.ceil(c.breakeven * 2) / 2).toLocaleString('fr-FR')} jours vendus par mois` : '—' }))),
+          bar,
+          hx('p', { class: 'prc__legend' }, hx('span', { class: 'is-fixed' }, 'charges'), hx('span', { class: 'is-gear' }, 'matériel'), hx('span', { class: 'is-pay' }, 'rémunération')),
+          hx('div', { class: 'prc__sim' }, hx('label', {}, 'Si vous vendez ', simIn, ' jours par mois :'), simOut));
+      }
+      drawRes();
+      saveBtn.addEventListener('click', async () => {
+        const c = prCompute(m);
+        if (!(c.hours > 0 && c.total > 0) && !(numOr(m.sell_override, 0) > 0)) { toast('Remplissez les charges ou la rémunération, et le temps vendu.'); return; }
+        const patch = {
+          model: m, cost_hour: dvR2(c.cost), sell_hour: dvR2(c.sell), hours_day: Math.min(24, Math.max(1, dvR2(c.hd))),
+          frais_markup: Math.min(500, Math.max(0, numOr(m.frais_markup, 0))), round_to: [1, 5, 10, 50].includes(Number(m.round_to)) ? Number(m.round_to) : 5,
+          updated_at: new Date().toISOString(),
+        };
+        if (await act('Enregistrement', () => api.update('pricing', 1, patch), 'Tarifs enregistrés : les nouveaux devis les utilisent. Les devis déjà faits gardent leurs taux.')) {
+          dirtyP = false;
+          await reload();
+          renderPricing();
+        }
+      });
+      put(pane, 
+        hx('div', { class: 'dve__head' },
+          hx('h2', { class: 'dve__title', text: 'Vos tarifs' }),
+          hx('p', { class: 'st__hint', text: 'Pour l\'équipe seulement. On additionne ce que coûte l\'association sur un an, puis on le divise par les heures réellement vendues : c\'est ce que coûte une heure de travail. Avec une marge, ça donne le taux à vendre. Les devis s\'en servent pour proposer des prix conseillés.' })),
+        hx('div', { class: 'prc' }, form, hx('aside', { class: 'prc__res' }, hx('div', { class: 'dve__box' }, res, hx('div', { class: 'dve__acts' }, saveBtn),
+          pr().updated_at && pr().sell_hour ? hx('p', { class: 'dve__small', text: `Tarifs enregistrés : ${eur0(pr().cost_hour)} de coût, ${eur0(pr().sell_hour)}/h de vente (le ${dvDate(pr().updated_at)}).` }) : null))));
     }
 
     /* ======================================================================
@@ -3591,7 +4419,7 @@
         const signed = qs.filter((q) => ['accepted', 'invoiced', 'paid'].includes(q.status)).reduce((s, q) => s + Number(q.totals.total || 0), 0);
         return `${plural(qs.length, 'devis', 'devis')}${signed ? ` · ${eur(signed)} signés` : ''}`;
       };
-      pane.replaceChildren(
+      put(pane, 
         hx('div', { class: 'dv__bar' }, hx('p', { class: 'st__state', text: plural(D.clients.length, 'client', 'clients') }),
           hx('button', { class: 'btn btn--rec', type: 'button', onclick: () => editClient(null) }, 'Nouveau client')),
         D.clients.length ? hx('ol', { class: 'dv__list' }, D.clients.slice().sort((a, b) => who(a).localeCompare(who(b), 'fr')).map((c) => hx('li', { class: 'dvc' },
@@ -3599,7 +4427,7 @@
           hx('span', { class: 'dvc__info', text: [c.email, c.phone].filter(Boolean).join(' · ') || '—' }),
           hx('span', { class: 'dvc__info', text: stats(c) }),
           hx('span', { class: 'dvc__acts' },
-            hx('button', { class: 'link', type: 'button', onclick: () => { openQuote(null); cur.client_id = c.id; cur.client = { org: c.org, name: c.name, email: c.email, phone: c.phone, address: c.address, siren: c.siren, is_pro: c.is_pro }; cur.save_client = false; renderEdit(); } }, 'Nouveau devis'),
+            hx('button', { class: 'link', type: 'button', onclick: () => { const b = blank(); b.client_id = c.id; b.client = { org: c.org, name: c.name, email: c.email, phone: c.phone, address: c.address, siren: c.siren, is_pro: c.is_pro }; b.save_client = false; startNew(b); } }, 'Nouveau devis'),
             hx('button', { class: 'link', type: 'button', onclick: () => editClient(c) }, 'Modifier'),
             hx('button', { class: 'link', type: 'button', onclick: async () => {
               if (!window.confirm(`Retirer ${who(c)} du carnet ? Ses devis gardent leur copie des informations.`)) return;
@@ -3608,25 +4436,31 @@
     }
 
     /* ======================================================================
-       CATALOGUE
+       CATALOGUE ET MODÈLES
        ====================================================================== */
     function renderCatalog() {
       const pane = panes.catalog;
       const items = D.catalog.slice();
+      const cats = [...new Set(items.map((c) => c.category).filter(Boolean))];
+      const datalist = hx('datalist', { id: 'dv-cats' }, cats.map((c) => hx('option', { value: c })));
+      const r = { sell: Number(pr().sell_hour) || null, markup: Number(pr().frais_markup || 0), roundTo: Number(pr().round_to || 5) };
       const row = (c, i) => {
-        const v = { ...c, unit_price: dvNumTxt(c.unit_price ?? ''), unit_cost: dvNumTxt(c.unit_cost ?? '') };
+        const v = { ...c, unit_price: dvNumTxt(c.unit_price ?? ''), unit_cost: dvNumTxt(c.unit_cost ?? ''), hours: dvNumTxt(c.hours ?? '') };
         const saveBtn = hx('button', { class: 'btn', type: 'button', disabled: true }, 'Enregistrer');
+        const sugg = hx('span', { class: 'dvk__sug' });
+        const updSug = () => { const s = dvSuggest(v, r); sugg.textContent = s !== null ? `conseillé ${eur(s)}` : ''; };
         const f = (k, el2) => {
           if (el2.type === 'checkbox') el2.checked = !!v[k]; else el2.value = v[k] ?? '';
-          el2.addEventListener(el2.type === 'checkbox' || el2.tagName === 'SELECT' ? 'change' : 'input', () => { v[k] = el2.type === 'checkbox' ? el2.checked : el2.value; saveBtn.disabled = false; li.classList.add('is-dirty'); });
+          el2.addEventListener(el2.type === 'checkbox' || el2.tagName === 'SELECT' ? 'change' : 'input', () => { v[k] = el2.type === 'checkbox' ? el2.checked : el2.value; saveBtn.disabled = false; li.classList.add('is-dirty'); updSug(); });
           return el2;
         };
         saveBtn.addEventListener('click', async () => {
           const up = dvNum(v.unit_price);
           const uc = dvNum(v.unit_cost);
-          if (Number.isNaN(up) || Number.isNaN(uc)) { toast('Prix ou coût illisible.'); return; }
+          const hr = dvNum(v.hours);
+          if ([up, uc, hr].some((x) => Number.isNaN(x))) { toast('Prix, frais ou temps illisible.'); return; }
           if (!String(v.label).trim()) { toast('La ligne type a besoin d\'un nom.'); return; }
-          const patch = { label: v.label.trim(), description: v.description, unit: v.unit, unit_price: up, unit_cost: uc, optional: v.optional, active: v.active };
+          const patch = { label: v.label.trim(), description: v.description, category: String(v.category || '').trim().slice(0, 60), unit: v.unit, unit_price: up, unit_cost: uc, hours: hr, optional: v.optional, active: v.active };
           if (await act('Enregistrement', () => api.update('catalog_items', c.id, patch), 'Ligne type enregistrée.')) { await reload(); renderCatalog(); }
         });
         const move = async (d) => {
@@ -3640,12 +4474,15 @@
           hx('div', { class: 'dvl__main' },
             f('label', hx('input', { type: 'text', class: 'dvl__label', maxlength: 300, 'aria-label': 'Nom' })),
             f('description', hx('textarea', { class: 'dvl__desc', rows: '1', maxlength: 2000, placeholder: 'Détail', 'aria-label': 'Détail' }))),
+          hx('label', { class: 'dvl__f dvk__cat' }, hx('span', { text: 'Rubrique' }), f('category', hx('input', { type: 'text', list: 'dv-cats', maxlength: 60, placeholder: 'Tournage…' }))),
           hx('label', { class: 'dvl__f dvl__unit' }, hx('span', { text: 'Unité' }), f('unit', hx('select', {}, DV_UNITS.map((u) => hx('option', { value: u, text: u }))))),
-          hx('label', { class: 'dvl__f dvl__pu' }, hx('span', { text: 'Prix indicatif' }), f('unit_price', hx('input', { type: 'text', inputmode: 'decimal', placeholder: '—' }))),
-          hx('label', { class: 'dvl__f dvl__cost' }, hx('span', { text: 'Coût réel' }), f('unit_cost', hx('input', { type: 'text', inputmode: 'decimal', placeholder: '—' }))),
+          hx('label', { class: 'dvl__f dvl__pu' }, hx('span', { text: 'Prix fixe' }), f('unit_price', hx('input', { type: 'text', inputmode: 'decimal', placeholder: '—' }))),
+          hx('label', { class: 'dvl__f dvl__hours' }, hx('span', { text: 'Temps (h)' }), f('hours', hx('input', { type: 'text', inputmode: 'decimal', placeholder: '—' }))),
+          hx('label', { class: 'dvl__f dvl__cost' }, hx('span', { text: 'Frais (€)' }), f('unit_cost', hx('input', { type: 'text', inputmode: 'decimal', placeholder: '—' }))),
           hx('div', { class: 'dvl__opts' },
             hx('label', {}, f('optional', hx('input', { type: 'checkbox' })), ' Option'),
-            hx('label', {}, f('active', hx('input', { type: 'checkbox' })), ' Proposée')),
+            hx('label', {}, f('active', hx('input', { type: 'checkbox' })), ' Proposée'),
+            sugg),
           hx('div', { class: 'dvl__tools' },
             hx('button', { class: 'dvl__tool', type: 'button', title: 'Monter', 'aria-label': 'Monter', disabled: i === 0, onclick: () => move(-1) }, '↑'),
             hx('button', { class: 'dvl__tool', type: 'button', title: 'Descendre', 'aria-label': 'Descendre', disabled: i === items.length - 1, onclick: () => move(1) }, '↓'),
@@ -3654,16 +4491,38 @@
               if (await act('Suppression', () => api.remove('catalog_items', c.id), 'Ligne type supprimée.')) { await reload(); renderCatalog(); }
             } }, '×')),
           saveBtn);
+        updSug();
         return li;
       };
-      pane.replaceChildren(
+      const tplRow = (t) => {
+        const st = tplStats(t);
+        return hx('li', { class: 'dvc' },
+          hx('span', { class: 'dvq__main' }, hx('span', { class: 'dvq__client', text: [plural(st.n, 'ligne', 'lignes'), st.hours ? `${dvHours(st.hours)} estimées` : '', st.priced ? `≈ ${eur0(st.total)}` : ''].filter(Boolean).join(' · ') }), hx('span', { class: 'dvq__title', text: t.name })),
+          hx('span', { class: 'dvc__info dvc__wide', text: t.description || '—' }),
+          hx('span', { class: 'dvc__acts' },
+            hx('button', { class: 'link', type: 'button', onclick: () => startNew(fromTemplate(t), { fromTpl: true }) }, 'Nouveau devis'),
+            hx('button', { class: 'link', type: 'button', onclick: async () => {
+              const r2 = await ask({ title: 'Renommer le modèle', fields: [{ key: 'name', label: 'Nom', value: t.name, max: 120 }, { key: 'description', label: 'En une phrase', type: 'textarea', rows: 2, value: t.description, max: 500 }], ok: 'Enregistrer' });
+              if (!r2 || !r2.name) return;
+              if (await act('Enregistrement', () => api.update('quote_templates', t.id, { name: r2.name, description: r2.description }), 'Modèle renommé.')) { await reload(); renderCatalog(); }
+            } }, 'Renommer'),
+            hx('button', { class: 'link', type: 'button', onclick: async () => {
+              if (!window.confirm(`Supprimer le modèle « ${t.name} » ? Les devis déjà faits ne changent pas.`)) return;
+              if (await act('Suppression', () => api.remove('quote_templates', t.id), 'Modèle supprimé.')) { await reload(); renderCatalog(); }
+            } }, 'Supprimer')));
+      };
+      put(pane, 
+        datalist,
         hx('div', { class: 'dv__bar' },
-          hx('p', { class: 'st__hint dv__hint', text: 'Les lignes types qu\'on ajoute en un clic dans un devis. Le prix est indicatif (chaque devis fixe le sien) ; le coût réel sert à calculer la marge et n\'est jamais montré au client. « Proposée » décochée : la ligne n\'apparaît plus dans les devis.' }),
+          hx('p', { class: 'st__hint dv__hint', text: 'Les lignes types qu\'on ajoute en un clic dans un devis. Laissez le prix vide : il sera calculé avec vos tarifs à partir du temps et des frais (« conseillé »). Mettez un prix fixe seulement pour ce qui ne dépend pas du temps. « Proposée » décochée : la ligne n\'apparaît plus.' }),
           hx('button', { class: 'btn btn--rec', type: 'button', onclick: async () => {
             const sort = items.reduce((m, x) => Math.max(m, Number(x.sort) || 0), 0) + 10;
             if (await act('Ajout', () => api.insert('catalog_items', { label: 'Nouvelle ligne', unit: 'forfait', sort }), 'Ligne ajoutée en bas du catalogue.')) { await reload(); renderCatalog(); const l = $$('.dvk .dvl__label', pane).pop(); if (l) { l.focus(); l.select(); } }
           } }, 'Ajouter une ligne type')),
-        hx('ol', { class: 'dvl__list' }, items.map(row)));
+        hx('ol', { class: 'dvl__list' }, items.map(row)),
+        hx('h2', { class: 'st__h dv__h2', text: 'Modèles de devis' }),
+        hx('p', { class: 'st__hint', text: 'Un modèle remplit un devis d\'un coup : titres de partie, lignes avec leur temps, introduction. Pour en créer un, partez d\'un devis et choisissez « Enregistrer comme modèle ».' }),
+        D.templates.length ? hx('ol', { class: 'dv__list' }, D.templates.map(tplRow)) : hx('p', { class: 'empty empty--hub', text: 'Pas de modèle.' }));
     }
 
     /* ======================================================================
@@ -3694,7 +4553,7 @@
         if (!patch.name) { toast('Le nom de l\'association est obligatoire.'); return; }
         if (await act('Enregistrement', () => api.update('org_settings', 1, patch), 'Réglages enregistrés : ils valent pour les prochains devis et factures.')) { await reload(); renderSettings(); }
       });
-      pane.replaceChildren(
+      put(pane, 
         hx('section', { class: 'dve__card' }, hx('h2', { class: 'st__h', text: 'L\'association (en-tête et pied des documents)' }),
           hx('div', { class: 'dve__grid' },
             f('name', 'Nom'), f('legal_form', 'Forme'), f('address', 'Adresse', {}, 'dve__wide'),
@@ -3728,9 +4587,9 @@
     }
     stateEl.textContent = '';
     const onglet = params.get('onglet');
-    if (firstId === 'nouveau') openQuote(null);
+    if (firstId === 'nouveau') setTab('new', { push: false });
     else if (firstId && byId(firstId)) { cur = fromRow(byId(firstId)); setTab('edit', { push: false }); renderEdit(); }
-    else setTab(['clients', 'catalog', 'settings'].includes(onglet) ? onglet : 'quotes', { push: false });
+    else setTab(['clients', 'catalog', 'pricing', 'settings'].includes(onglet) ? onglet : 'quotes', { push: false });
   }
 
   async function boot() {
@@ -3786,7 +4645,7 @@
     if (PID) startReview(liveAdapter(sb, PID, me));
     else if (params.has('portfolio') && me.role === 'team') startPortfolio(pfLive(sb));
     else if (params.has('stats') && me.role === 'team') startStats(stLive(sb));
-    else if (params.has('devis') && me.role === 'team') startDevis(dvLive(sb), params.get('devis'));
+    else if (params.has('devis') && me.role === 'team') startDevis(dvLive(sb), params.get('devis'), me);
     else startHub(sb, me);
   }
 

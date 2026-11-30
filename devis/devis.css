@@ -183,6 +183,12 @@ button, input, textarea { font: inherit; color: inherit; }
 .is-off .line__label { font-weight: 500; }
 .is-off .amount { text-decoration: line-through; text-decoration-thickness: 1px; }
 .off-note { display: block; margin-top: 3px; font-size: 9.5px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-2); }
+/* Les titres de partie (Tournage, Post-production…) */
+.lines tr.sec td { padding: 22px 0 8px; border-bottom: 1px solid var(--ink); }
+.lines tr.sec td:last-child { padding-right: 0; }
+.sec__label { font-size: 11px; font-weight: 800; letter-spacing: 0.12em; text-transform: uppercase; }
+.sec__sum { font-size: 10.5px; color: var(--ink-2); text-align: right; }
+.lines tbody tr.sec:first-child td { padding-top: 12px; }
 
 /* Totaux */
 .sum { display: grid; grid-template-columns: minmax(0, 1fr) minmax(260px, 340px); gap: 28px; margin-top: 22px; align-items: start; }
@@ -228,6 +234,12 @@ button, input, textarea { font: inherit; color: inherit; }
 .refuse { margin-top: 18px; padding-top: 14px; border-top: 1px dashed var(--rule); font-size: 11px; }
 .refuse summary { cursor: pointer; color: var(--ink-2); text-decoration: underline; text-underline-offset: 3px; width: max-content; }
 .refuse[open] summary { margin-bottom: 12px; }
+.ask summary { color: var(--ink); }
+.asks { display: grid; gap: 8px; margin: 0 0 12px; padding: 0; list-style: none; }
+.asks li { padding: 10px 12px; border-left: 3px solid var(--rec); background: var(--paper-2); }
+.asks span { display: block; font-size: 9.5px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; color: var(--ink-2); }
+.asks p { margin: 4px 0 0; font-size: 11.5px; line-height: 1.5; white-space: pre-line; }
+#accord > .ask { margin-top: 18px; padding-top: 0; border-top: 0; }
 .banner { margin: 34px 0 0; padding: 16px 18px; background: var(--ink); color: var(--paper-3); font-size: 11.5px; line-height: 1.6; }
 .banner b { color: var(--rec); }
 
@@ -303,6 +315,10 @@ button, input, textarea { font: inherit; color: inherit; }
   .lines td.qty::after { content: " × " attr(data-pu); }
   .lines td.pu { display: none; }
   .lines td.amount { grid-column: 2; grid-row: 2; text-align: right; font-weight: 700; }
+  .lines tr.sec { padding: 18px 0 6px; border-bottom: 1px solid var(--ink); }
+  .lines tr.sec td { padding: 0; border: 0; }
+  .lines tr.sec td:first-child { grid-column: 1; }
+  .lines tr.sec .sec__sum { grid-column: 2; grid-row: 1; }
   .accept { padding: 18px 16px; }
   .docs li a { grid-template-columns: 1fr auto; }
   .docs li a .docs__s { grid-column: 1 / -1; text-align: left; }
@@ -320,6 +336,7 @@ button, input, textarea { font: inherit; color: inherit; }
   .desk { padding: 0; }
   .sheet { max-width: none; padding: 0; background: #fff; box-shadow: none; }
   .lines tr, .sum, .terms__item, .accept, .stamp, .sign { break-inside: avoid; }
+  .lines tr.sec { break-after: avoid; }
   .lines thead { display: table-header-group; }
   .doc__head { break-after: avoid; }
   .accept__recap { background: #f0f0ee; -webkit-print-color-adjust: exact; print-color-adjust: exact; }

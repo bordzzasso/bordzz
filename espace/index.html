@@ -14,9 +14,9 @@
   <meta name="theme-color" content="#0a0a0a">
   <link rel="icon" href="../assets/logo/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="../assets/fonts/martian-mono.css">
-  <link rel="stylesheet" href="espace.css?v=16">
+  <link rel="stylesheet" href="espace.css?v=17">
   <script src="../js/config.js?v=2026-11-30" defer></script>
-  <script src="espace.js?v=24" defer></script>
+  <script src="espace.js?v=25" defer></script>
 </head>
 <body>
   <p class="toast" data-toast role="alert" hidden></p>
@@ -177,13 +177,16 @@
         <button class="chip" type="button" data-dv-tab="quotes" aria-pressed="true">Devis</button>
         <button class="chip" type="button" data-dv-tab="clients" aria-pressed="false">Clients</button>
         <button class="chip" type="button" data-dv-tab="catalog" aria-pressed="false">Catalogue</button>
+        <button class="chip" type="button" data-dv-tab="pricing" aria-pressed="false">Tarifs</button>
         <button class="chip" type="button" data-dv-tab="settings" aria-pressed="false">Réglages</button>
         <p class="dv__state" data-dv-state>Chargement…</p>
       </nav>
       <div data-dv-pane="quotes"></div>
+      <div data-dv-pane="new" hidden></div>
       <div data-dv-pane="edit" hidden></div>
       <div data-dv-pane="clients" hidden></div>
       <div data-dv-pane="catalog" hidden></div>
+      <div data-dv-pane="pricing" hidden></div>
       <div data-dv-pane="settings" hidden></div>
     </div>
   </section>

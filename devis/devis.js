@@ -70,6 +70,7 @@
     let sub = 0;
     let opt = 0;
     for (const l of lines) {
+      if (l.kind === 'section') continue;
       const line = r2(Number(l.qty) * Number(l.unit_price));
       if (l.optional && !l.included) { opt += line; continue; }
       sub += line;
@@ -164,11 +165,19 @@
       h('p', {}, h('span', { class: 'big', text: v.title || 'Production vidéo' }), when));
   }
 
-  // Les lignes du devis. sel = options choisies (indices) ; editable = cases à cocher actives
+  // Les lignes du devis. sel = options choisies (indices) ; editable = cases à cocher actives.
+  // Un titre de partie (« Tournage »…) montre le sous-total de ses lignes ; une partie vide n'est pas montrée.
   function linesTable(lines, v, { sel = null, editable = false, onToggle = null } = {}) {
     const ht = v.vat_mode === 'assujetti' ? ' HT' : '';
     const body = h('tbody');
+    const filled = new Set();
+    let sec = null;
+    lines.forEach((l, i) => { if (l.kind === 'section') sec = i; else if (sec !== null) filled.add(sec); });
     lines.forEach((l, i) => {
+      if (l.kind === 'section') {
+        if (filled.has(i)) body.append(h('tr', { class: 'sec', 'data-sec': i }, h('td', { colspan: '3' }, h('span', { class: 'sec__label', text: l.label })), h('td', { class: 'sec__sum' })));
+        return;
+      }
       const on = !l.optional || (sel ? sel.has(i) : !!l.included);
       const amount = r2(Number(l.qty) * Number(l.unit_price));
       let label;
@@ -189,9 +198,62 @@
         h('td', { class: 'pu' }, eur(l.unit_price)),
         h('td', { class: 'amount' }, eur(amount))));
     });
-    return h('table', { class: 'lines' },
+    const table = h('table', { class: 'lines' },
       h('thead', {}, h('tr', {}, h('th', { text: 'Désignation' }), h('th', { text: 'Quantité' }), h('th', { text: `Prix unitaire${ht}` }), h('th', { text: `Total${ht}` }))),
       body);
+    paintSections(table, lines, sel);
+    return table;
+  }
+
+  // Sous-totaux des parties (mis à jour quand le client coche une option)
+  function paintSections(root, lines, sel) {
+    let sec = null;
+    let sum = 0;
+    const flush = () => {
+      if (sec === null) return;
+      const c = root.querySelector(`tr[data-sec="${sec}"] .sec__sum`);
+      if (c) c.textContent = eur(sum);
+    };
+    lines.forEach((l, i) => {
+      if (l.kind === 'section') { flush(); sec = i; sum = 0; return; }
+      if (!l.optional || (sel ? sel.has(i) : !!l.included)) sum += r2(Number(l.qty) * Number(l.unit_price));
+    });
+    flush();
+  }
+
+  // « Une modification à demander ? » : le client écrit à l'équipe depuis le devis
+  function requestBox(v) {
+    const mine = v.requests || [];
+    const text = h('textarea', { maxlength: '2000', rows: '4', disabled: PREVIEW, placeholder: 'Par exemple : retirer le drone, ajouter une version verticale, décaler la date…' });
+    const btn = h('button', { class: 'btn btn--ink', type: 'submit', disabled: PREVIEW }, 'Envoyer ma demande');
+    const list = h('ol', { class: 'asks' });
+    const drawList = () => list.replaceChildren(...mine.map((m) => h('li', {}, h('span', { text: `Votre demande du ${dTime(m.at)}` }), h('p', { text: m.text }))));
+    drawList();
+    const form = h('form', {}, h('label', { class: 'field' }, h('span', { text: 'Ce que vous aimeriez changer' }), text), btn);
+    const box = h('details', { class: 'refuse ask no-print', open: mine.length ? true : null },
+      h('summary', { text: 'Une modification à demander ?' }),
+      h('p', { class: 'accept__fine', text: 'L\'équipe reçoit votre message, vous répond et vous renvoie le devis modifié au même lien.' }),
+      list, form);
+    form.addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      if (PREVIEW) return;
+      const t = text.value.trim();
+      if (t.length < 3) { toast('Écrivez votre demande.'); text.focus(); return; }
+      btn.disabled = true;
+      try {
+        await rpc('quote_message', { p_token: TOKEN, p_text: t });
+        mine.push({ at: new Date().toISOString(), text: t });
+        v.requests = mine;
+        text.value = '';
+        drawList();
+        toast('Demande envoyée : l\'équipe BORDZZ vous répond très vite.', true);
+      } catch (e) {
+        toast(e.message);
+      } finally {
+        btn.disabled = false;
+      }
+    });
+    return box;
   }
 
   // Le bloc des totaux
@@ -277,6 +339,7 @@
         hasOptions ? `Options retenues : ${chosen.length ? chosen.join(', ') : 'aucune'}` : '');
       goBtn.textContent = `Bon pour accord · ${eur(t.total)}`;
       dockTotal.textContent = eur(t.total);
+      paintSections(desk, v.lines, sel);
     }
 
     function toggle(i, on) {
@@ -320,7 +383,9 @@
     } else if (v.status === 'refused') {
       accept = h('p', { class: 'banner', id: 'accord' }, h('b', { text: 'Devis refusé' }), ` le ${dLong(v.refused_at)}. Un autre projet ? Écrivez-nous, avec plaisir.`);
     } else if (v.status === 'expired') {
-      accept = h('p', { class: 'banner', id: 'accord' }, h('b', { text: 'Ce devis a expiré' }), ` le ${dLong(v.valid_until)}. Écrivez-nous à ${org.email} : nous le prolongeons volontiers.`);
+      accept = h('div', { id: 'accord' },
+        h('p', { class: 'banner' }, h('b', { text: 'Ce devis a expiré' }), ` le ${dLong(v.valid_until)}. Écrivez-nous à ${org.email}, ou ci-dessous : nous le prolongeons volontiers.`),
+        requestBox(v));
     } else {
       const name = h('input', { type: 'text', name: 'name', autocomplete: 'name', maxlength: '120', required: true, disabled: PREVIEW });
       const ok = h('input', { type: 'checkbox', required: true, disabled: PREVIEW });
@@ -373,7 +438,7 @@
       accept = h('section', { class: 'accept', id: 'accord', 'aria-labelledby': 'accord-h' },
         h('h2', { class: 'accept__h', id: 'accord-h', text: 'Bon pour accord' }),
         h('p', { class: 'accept__lead no-print', text: hasOptions ? 'Cochez les options qui vous intéressent dans le tableau : le total se met à jour. Puis donnez votre accord ici.' : 'Tout vous convient ? Donnez votre accord ici, en une minute.' }),
-        form, refuse,
+        form, requestBox(v), refuse,
         // Sur papier : la case à signer
         h('div', { class: 'sign print-only' },
           h('div', { class: 'sign__box', text: 'Date, nom et qualité du signataire' }),
@@ -525,6 +590,16 @@
       try { v = JSON.parse(localStorage.getItem('bz-devis-apercu') || 'null'); } catch (e) { v = null; }
       if (!v || !v.number) { fail('Pas d\'aperçu', 'Ouvrez l\'aperçu depuis la fiche du devis, dans l\'espace équipe.'); return; }
       renderQuote(v);
+      // L'aperçu suit la fiche en direct : chaque changement de l'équipe arrive par le stockage du navigateur
+      window.addEventListener('storage', (e) => {
+        if (e.key !== 'bz-devis-apercu' || !e.newValue) return;
+        try {
+          const nv = JSON.parse(e.newValue);
+          const y = window.scrollY;
+          renderQuote(nv);
+          window.scrollTo(0, y);
+        } catch (err) { /* aperçu illisible : on garde l'ancien */ }
+      });
       return;
     }
     if (!/^[0-9a-f]{48}$/.test(TOKEN)) {
