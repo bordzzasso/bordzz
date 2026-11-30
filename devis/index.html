@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <!-- Sécurité : la page ne peut charger que ce qui est listé ici (politique CSP). Aucun script écrit dans la page. -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src https://ganvxtfuahzgnhnnxzxe.supabase.co; media-src 'none'; worker-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; manifest-src 'self'; upgrade-insecure-requests">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Devis — BORDZZ.</title>
+  <!-- Page privée : chaque devis a son lien secret. Jamais indexée, et le lien n'est transmis à aucun autre site. -->
+  <meta name="robots" content="noindex, nofollow, noarchive, nosnippet">
+  <meta name="referrer" content="no-referrer">
+  <meta name="theme-color" content="#0a0a0a">
+  <link rel="icon" href="../assets/logo/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="../assets/fonts/martian-mono.css">
+  <link rel="stylesheet" href="devis.css?v=1">
+  <script src="../js/config.js?v=2026-11-30" defer></script>
+  <script src="devis.js?v=1" defer></script>
+</head>
+<body>
+  <p class="toast" data-toast role="status" hidden></p>
+
+  <header class="bar">
+    <a class="bar__logo" href="../" aria-label="BORDZZ"><span class="mark" aria-hidden="true"></span></a>
+    <p class="bar__state" data-bar-state></p>
+    <div class="bar__actions">
+      <a class="btn btn--ghost" data-contact hidden>Une question&nbsp;?</a>
+      <button class="btn" type="button" data-print disabled>Télécharger en PDF</button>
+    </div>
+  </header>
+
+  <p class="preview" data-preview hidden>Aperçu de l'équipe&nbsp;: le client verra ce document ainsi. Rien n'est enregistré ni envoyé depuis cette page.</p>
+
+  <main class="desk" data-desk>
+    <p class="loading" data-loading>Chargement du devis…</p>
+  </main>
+
+  <!-- Barre du bas (écran) : le total à jour et l'accord -->
+  <div class="dock" data-dock hidden>
+    <p class="dock__total"><span data-dock-label>Total</span> <b data-dock-total></b></p>
+    <a class="btn btn--rec" href="#accord" data-dock-go>Bon pour accord</a>
+  </div>
+</body>
+</html>

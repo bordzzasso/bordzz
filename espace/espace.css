@@ -730,3 +730,191 @@ a.link { color: inherit; }
   .st__chart svg { height: 150px; }
   .st__row { grid-template-columns: 8.5em minmax(0, 1fr) 6.5em; }
 }
+
+/* ==========================================================================
+   Devis et factures (équipe)
+   ========================================================================== */
+.dv__body { width: min(1320px, 100%); }
+.dv__tabs { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0 0 22px; }
+.dv__state { margin: 0 0 0 auto; font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--rec); }
+.dv__bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin: 0 0 16px; }
+.dv__bar .st__periods { flex: 1 1 auto; }
+.dv__bar > .btn { margin-left: auto; }
+.dv__hint { flex: 1 1 380px; margin: 0 !important; }
+.dv__search input { width: min(320px, 70vw); padding: 9px 11px; border: 1px solid var(--line-2); background: var(--bg); font-size: 12.5px; }
+.dv__search input:focus { outline: none; border-color: var(--paper-3); }
+.dv select, .dva select {
+  width: 100%;
+  padding: 10px 11px;
+  border: 1px solid var(--line-2);
+  border-radius: 0;
+  background: var(--bg);
+  color: var(--paper-3);
+  font-size: 13px;
+  text-transform: none;
+  letter-spacing: 0;
+}
+.dv input:disabled, .dv textarea:disabled, .dv select:disabled { opacity: 0.55; cursor: not-allowed; }
+.dv__danger { color: #ff8a75 !important; border-color: rgba(255, 59, 31, 0.45) !important; }
+.dv__danger:hover { background: var(--rec) !important; color: var(--ink) !important; }
+
+/* La liste des devis */
+.dv__kpis .st__kpi-v { font-size: clamp(1.5rem, 2.6vw, 2.2rem); }
+.dv__list { display: grid; gap: 1px; margin: 0; padding: 0; list-style: none; background: var(--line); border: 1px solid var(--line); }
+.dvq { display: grid; grid-template-columns: 8.5em minmax(0, 1fr) minmax(0, 15em) 8.5em; align-items: center; gap: 6px 20px; width: 100%; padding: 15px 18px; border: 0; background: var(--bg); color: var(--paper-3); text-align: left; cursor: pointer; transition: background-color 0.2s; }
+.dvq:hover { background: var(--bg-2); }
+.dvq__n { display: grid; gap: 2px; font-size: 11px; }
+.dvq__n b { font-size: 12px; letter-spacing: 0.02em; }
+.dvq__n span { opacity: 0.55; }
+.dvq__main { display: grid; gap: 3px; min-width: 0; }
+.dvq__client { font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.08em; opacity: 0.6; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dvq__title { font-size: clamp(1rem, 1.6vw, 1.25rem); font-weight: 800; font-stretch: 75%; line-height: 1.05; text-transform: uppercase; letter-spacing: -0.01em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dvq__st { display: grid; gap: 4px; justify-items: start; }
+.dvq__hint { font-size: 10.5px; opacity: 0.6; }
+.dvq__hint.is-hot { color: var(--rec); opacity: 1; }
+.dvq__amount { font-size: 15px; font-weight: 700; font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
+.pcard__status[data-tone="off"]::before { background: transparent; border: 1px solid var(--paper); }
+.dvq .pcard__status { color: var(--paper-3); font-size: 10.5px; }
+.dvq .pcard__status[data-tone="wait"] { color: var(--rec); }
+
+/* La fiche d'un devis */
+.dve__head { display: grid; gap: 10px; margin: 0 0 18px; justify-items: start; }
+.dve__title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 16px; margin: 0; font-size: clamp(1.8rem, 3.6vw, 2.8rem); font-weight: 800; font-stretch: 75%; line-height: 0.95; letter-spacing: -0.02em; text-transform: uppercase; }
+.dve__title .pcard__status { color: var(--paper-3); font-size: 11px; font-weight: 400; letter-spacing: 0.06em; }
+.dve__lock { margin: 0; padding: 10px 12px; border-left: 3px solid var(--paper); background: var(--bg-2); font-size: 12px; line-height: 1.5; }
+.dve__lock.is-warn { border-color: var(--rec); }
+.dve { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 18px; align-items: start; }
+.dve__form { display: grid; gap: 14px; min-width: 0; }
+.dve__card { padding: 18px; border: 1px solid var(--line-2); background: var(--bg); }
+.dv [data-dv-pane="settings"] .dve__card { margin-bottom: 14px; }
+.dve__grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.dve__grid--3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.dve__wide { grid-column: 1 / -1; }
+.dve__span2 { grid-column: span 2; }
+.dve__span3 { grid-column: 1 / -1; }
+.dve .field input, .dve .field textarea, .dv [data-dv-pane="settings"] .field input, .dv [data-dv-pane="settings"] .field textarea { font-size: 13px; padding: 10px 11px; }
+.dve__wide.field:has(select) { margin-bottom: 14px; }
+.dve__checks { grid-column: 1 / -1; display: grid; gap: 8px; }
+.dve__check { display: flex; gap: 10px; align-items: flex-start; font-size: 12px; line-height: 1.45; cursor: pointer; }
+.dve__check input { flex: none; width: 15px; height: 15px; margin: 1px 0 0; accent-color: var(--rec); }
+.dve__internal textarea { border-style: dashed; }
+.dve__add { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.dve__catpick { width: auto !important; min-width: 260px; flex: 1; }
+
+/* Les lignes (devis et catalogue) */
+.dvl__list { display: grid; gap: 1px; margin: 0; padding: 0; list-style: none; background: var(--line); border: 1px solid var(--line); }
+.dvl, .dvk {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 4.5em 8.5em 6.5em 6.5em 7.5em auto;
+  grid-template-areas: "main qty unit pu cost tot tools" "main opts opts opts opts opts tools";
+  gap: 8px 10px;
+  align-items: start;
+  padding: 12px;
+  background: var(--bg);
+}
+.dvk { grid-template-columns: minmax(0, 1fr) 8.5em 7em 7em auto auto; grid-template-areas: "main unit pu cost tools save" "main opts opts opts tools save"; }
+.dvk .btn { grid-area: save; align-self: start; padding: 9px 11px; }
+.dvk.is-dirty { box-shadow: inset 3px 0 0 var(--rec); }
+.dvl.is-off .dvl__tot { text-decoration: line-through; opacity: 0.55; }
+.dvk.is-off > :not(.dvl__opts):not(.dvl__tools):not(.btn) { opacity: 0.5; }
+.dvl__main { grid-area: main; display: grid; gap: 6px; min-width: 0; }
+.dvl__label, .dvl__desc, .dvl__f input {
+  width: 100%;
+  padding: 8px 9px;
+  border: 1px solid var(--line-2);
+  border-radius: 0;
+  background: var(--bg);
+  font-size: 13px;
+}
+.dvl__label { font-weight: 700; }
+.dvl__desc { font-size: 11.5px; line-height: 1.45; resize: vertical; min-height: 34px; opacity: 0.85; }
+.dvl__label:focus, .dvl__desc:focus, .dvl__f input:focus { outline: none; border-color: var(--paper-3); }
+.dvl__f { display: grid; gap: 4px; font-size: 9.5px; letter-spacing: 0.08em; text-transform: uppercase; opacity: 0.9; }
+.dvl__f span { opacity: 0.6; }
+.dvl__f input { text-align: right; font-variant-numeric: tabular-nums; }
+.dvl__f select { padding: 8px 7px; font-size: 12px; }
+.dvl__qty { grid-area: qty; }
+.dvl__unit { grid-area: unit; }
+.dvl__pu { grid-area: pu; }
+.dvl__cost { grid-area: cost; }
+.dvl__cost input { border-style: dashed; color: var(--paper-2); }
+.dvl__tot { grid-area: tot; align-self: end; padding: 9px 0; font-size: 13px; font-weight: 700; text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.dvl__opts { grid-area: opts; display: flex; flex-wrap: wrap; gap: 14px; font-size: 11px; }
+.dvl__opts label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.dvl__opts input { accent-color: var(--rec); }
+.dvl__tools { grid-area: tools; display: flex; flex-direction: column; gap: 4px; }
+.dvl__tool { width: 28px; height: 26px; padding: 0; border: 1px solid var(--line-2); background: transparent; font-size: 13px; cursor: pointer; }
+.dvl__tool:hover:not(:disabled) { border-color: var(--paper-3); }
+.dvl__tool:disabled { opacity: 0.25; cursor: default; }
+
+/* Le panneau de droite */
+.dve__side { position: sticky; top: 16px; display: grid; gap: 12px; }
+.dve__box { padding: 16px; border: 1px solid var(--line-2); background: var(--bg-2); }
+.dve__box .st__h { margin-bottom: 10px; }
+.dve__sum { width: 100%; border-collapse: collapse; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.dve__sum td { padding: 4px 0; }
+.dve__sum td:last-child { text-align: right; white-space: nowrap; }
+.dve__sum .is-total td { padding: 10px 0; border-top: 1px solid var(--paper-3); border-bottom: 1px solid var(--paper-3); font-size: 17px; font-weight: 800; font-stretch: 75%; text-transform: uppercase; }
+.dve__sum .is-soft td { opacity: 0.6; font-size: 11.5px; }
+.dve__margin { display: grid; gap: 2px; margin: 12px 0 0; padding: 10px 12px; border: 1px dashed var(--line-2); font-size: 11.5px; }
+.dve__margin span { font-size: 10px; letter-spacing: 0.08em; text-transform: uppercase; opacity: 0.6; }
+.dve__margin b { font-size: 18px; color: var(--ok); font-variant-numeric: tabular-nums; }
+.dve__margin.is-neg b { color: var(--rec); }
+.dve__margin.is-empty { opacity: 0.55; }
+.dve__box .pf__state { margin: 12px 0 0; font-size: 10.5px; }
+.dve__acts { display: grid; gap: 6px; margin-top: 12px; }
+.dve__acts .btn { width: 100%; }
+.dve__p { margin: 0 0 10px; font-size: 12px; line-height: 1.5; }
+.dve__small { font-size: 11px; opacity: 0.6; }
+.dve__code { display: flex; align-items: baseline; gap: 12px; margin: 0 0 8px; }
+.dve__code span { font-size: 10px; letter-spacing: 0.08em; text-transform: uppercase; opacity: 0.6; }
+.dve__code b { font-size: 22px; letter-spacing: 0.18em; color: var(--rec); font-variant-numeric: tabular-nums; }
+.dve__dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 12px; margin: 0; font-size: 11.5px; line-height: 1.45; }
+.dve__dl dt { opacity: 0.55; }
+.dve__dl dd { margin: 0; overflow-wrap: anywhere; }
+.dve__mlog { border-top-color: var(--line) !important; max-height: 220px; }
+.dve__mlog li { border-bottom-color: var(--line) !important; grid-template-columns: minmax(0, 1fr) auto; }
+.dve__mlog .mlog__what { grid-column: 1 / -1; grid-row: 2; }
+.dve__mlog .mlog__at { color: var(--paper); }
+.dve__mlog .link { color: var(--paper-3); }
+.dvi { display: grid; margin: 0 0 4px; padding: 0; list-style: none; border-top: 1px solid var(--line); }
+.dvi li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 10px; padding: 9px 0; border-bottom: 1px solid var(--line); font-size: 11.5px; }
+.dvi li.is-off { opacity: 0.5; }
+.dvi li.is-off .dvi__amount { text-decoration: line-through; }
+.dvi li.is-late .dvi__n span { color: var(--rec); }
+.dvi__n { display: grid; gap: 2px; min-width: 0; }
+.dvi__n span { opacity: 0.65; font-size: 10.5px; }
+.dvi__amount { font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.dvi__acts { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 12px; }
+
+/* Clients */
+.dvc { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, 0.8fr) auto; align-items: center; gap: 8px 18px; padding: 14px 18px; background: var(--bg); }
+.dvc__info { font-size: 11.5px; opacity: 0.7; overflow-wrap: anywhere; }
+.dvc__acts { display: flex; gap: 12px; }
+
+/* La fenêtre de question */
+.dva__fields { display: grid; gap: 0; }
+.dva__fields .field textarea { background: rgba(255, 255, 255, 0.4); border-color: rgba(17, 17, 17, 0.35); color: var(--ink); font-size: 14px; padding: 10px 12px; }
+.dva select { background: rgba(255, 255, 255, 0.4); border-color: rgba(17, 17, 17, 0.35); color: var(--ink); }
+.dva__check { display: flex; gap: 10px; align-items: flex-start; margin: 0 0 14px; font-size: 13px; line-height: 1.45; cursor: pointer; }
+.dva__check input { flex: none; width: 16px; height: 16px; margin: 2px 0 0; accent-color: var(--ink); }
+
+@media (max-width: 1080px) {
+  .dve { grid-template-columns: 1fr; }
+  .dve__side { position: static; }
+  .dve.is-locked .dve__side { order: -1; }
+  .dv__kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 760px) {
+  .dvq { grid-template-columns: minmax(0, 1fr) auto; }
+  .dvq__n { grid-column: 1 / -1; grid-auto-flow: column; justify-content: start; gap: 10px; }
+  .dvq__st { grid-column: 1; }
+  .dvq__amount { grid-column: 2; grid-row: 2 / span 2; }
+  .dve__grid, .dve__grid--3 { grid-template-columns: 1fr; }
+  .dve__span2 { grid-column: auto; }
+  .dvl, .dvk { grid-template-columns: repeat(3, minmax(0, 1fr)) auto; grid-template-areas: "main main main tools" "qty unit pu tools" "cost tot tot tools" "opts opts opts opts"; }
+  .dvk { grid-template-areas: "main main main tools" "unit pu cost tools" "opts opts save save"; }
+  .dvc { grid-template-columns: 1fr; }
+  .dv__search input { width: 100%; }
+  .dv__search { flex: 1 1 100%; }
+}

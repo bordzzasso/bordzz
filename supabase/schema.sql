@@ -419,15 +419,14 @@ begin
   return jsonb_build_object('ok', true, 'version', v);
 end $$;
 
--- L'équipe crée un projet (avec son code, et les emails du client invités)
-create or replace function public.create_project(p_title text, p_client text, p_rounds int, p_code text, p_members jsonb)
+-- Création d'un projet (cœur commun) : appelée par l'équipe (create_project) ou par l'acceptation d'un devis
+create or replace function public._create_project_core(p_title text, p_client text, p_rounds int, p_code text, p_members jsonb)
 returns uuid
 language plpgsql security definer set search_path = public, extensions as $$
 declare
   pid uuid;
   m jsonb;
 begin
-  if not public.is_team() then raise exception 'Réservé à l''équipe BORDZZ.'; end if;
   if length(coalesce(trim(p_code), '')) < 4 then raise exception 'Le code du projet doit faire au moins 4 caractères.'; end if;
   insert into public.projects (title, client_name, rounds_allowed, code_hash)
     values (trim(p_title), trim(p_client), coalesce(p_rounds, 3), extensions.crypt(trim(p_code), extensions.gen_salt('bf')))
@@ -440,6 +439,15 @@ begin
     end if;
   end loop;
   return pid;
+end $$;
+
+-- L'équipe crée un projet (avec son code, et les emails du client invités)
+create or replace function public.create_project(p_title text, p_client text, p_rounds int, p_code text, p_members jsonb)
+returns uuid
+language plpgsql security definer set search_path = public, extensions as $$
+begin
+  if not public.is_team() then raise exception 'Réservé à l''équipe BORDZZ.'; end if;
+  return public._create_project_core(p_title, p_client, p_rounds, p_code, p_members);
 end $$;
 
 -- L'équipe change le code d'un projet
@@ -512,6 +520,7 @@ end $$;
 
 -- Qui peut appeler quoi
 revoke execute on function public._check_code(uuid, text) from public, anon, authenticated;
+revoke execute on function public._create_project_core(text, text, int, text, jsonb) from public, anon, authenticated;
 revoke execute on function public.sign_comment() from public, anon, authenticated;
 revoke execute on function public.sign_reply() from public, anon, authenticated;
 revoke execute on function public.send_round(uuid, text), public.approve_version(uuid, text),
@@ -855,7 +864,7 @@ begin
       l.payload is not null
     from public.mail_log l
     left join net._http_response r on r.id = l.request_id
-    where p is null or l.project_id = p
+    where p is null or l.project_id = p or l.quote_id = p
     order by l.at desc
     limit 40;
 end $$;
@@ -880,8 +889,8 @@ begin
     headers := jsonb_build_object('Authorization', 'Bearer ' || k, 'Content-Type', 'application/json'),
     timeout_milliseconds := 10000
   );
-  insert into public.mail_log (kind, project_id, recipients, subject, request_id, payload)
-    values (l.kind, l.project_id, l.recipients, l.subject, rid, l.payload)
+  insert into public.mail_log (kind, project_id, quote_id, recipients, subject, request_id, payload)
+    values (l.kind, l.project_id, l.quote_id, l.recipients, l.subject, rid, l.payload)
     returning mail_log.id into nid;
   return jsonb_build_object('ok', true, 'id', nid);
 end $$;
@@ -1015,6 +1024,1011 @@ end $$;
 revoke execute on function public._bunny_conf(), public._bunny_call(text, text, text) from public, anon, authenticated;
 revoke execute on function public.bunny_upload_start(uuid, text), public.bunny_video_status(text), public.bunny_upload_cancel(text) from public, anon;
 grant execute on function public.bunny_upload_start(uuid, text), public.bunny_video_status(text), public.bunny_upload_cancel(text) to authenticated;
+
+-- ==========================================================================
+-- DEVIS ET FACTURES
+--
+-- L'équipe prépare les devis dans l'espace (écran « Devis »). Le client reçoit
+-- un lien secret (bordzz.fr/devis/?t=…) : il y lit son devis, coche les
+-- options qui l'intéressent, le télécharge en PDF et donne son « Bon pour
+-- accord » en ligne (nom, date, heure et adresse IP sont gardés comme preuve).
+-- À l'acceptation, l'espace client du projet est créé tout seul.
+-- Un devis accepté donne une facture d'acompte puis une facture de solde (ou
+-- une facture unique). Les factures ont une numérotation sans trou et ne se
+-- modifient plus : une erreur s'annule par un avoir (obligation légale).
+-- Tout est réservé à l'équipe (avec la double authentification), sauf ce que
+-- le lien secret montre au client : jamais les coûts, la marge ou les notes internes.
+-- ==========================================================================
+
+-- Les informations de l'association (mentions obligatoires) et les réglages par défaut
+create table if not exists public.org_settings (
+  id int primary key default 1 check (id = 1),
+  name text not null default 'BORDZZ.' check (length(name) between 1 and 120),
+  legal_form text not null default 'Association loi 1901' check (length(legal_form) <= 120),
+  address text not null default '41 rue Lagrange, 33000 Bordeaux' check (length(address) <= 300),
+  siret text not null default '132 835 489 00015' check (length(siret) <= 40),
+  rna text not null default 'W332037969' check (length(rna) <= 40),
+  ape text not null default '59.11B' check (length(ape) <= 20),
+  email text not null default 'bordzz.asso@gmail.com' check (length(email) <= 200),
+  phone text not null default '' check (length(phone) <= 40),
+  website text not null default 'bordzz.fr' check (length(website) <= 200),
+  vat_mode text not null default 'franchise' check (vat_mode in ('franchise', 'assujetti')),
+  vat_rate numeric(5, 2) not null default 20 check (vat_rate between 0 and 100),
+  vat_number text not null default '' check (length(vat_number) <= 40),
+  vat_mention text not null default 'TVA non applicable, art. 293 B du CGI' check (length(vat_mention) <= 200),
+  iban text not null default '' check (length(iban) <= 60),
+  bic text not null default '' check (length(bic) <= 20),
+  deposit_pct numeric(5, 2) not null default 30 check (deposit_pct between 0 and 100),
+  validity_days int not null default 30 check (validity_days between 1 and 365),
+  payment_days int not null default 30 check (payment_days between 0 and 60),
+  terms text not null default '' check (length(terms) <= 6000),
+  updated_at timestamptz not null default now()
+);
+insert into public.org_settings (id, terms) values (1,
+  'La commande est ferme à la signature du « Bon pour accord » et au versement de l''acompte indiqué. '
+  || 'Le solde est dû à la livraison des fichiers finaux, au plus tard à l''échéance de la facture. '
+  || 'Le nombre de tours de retours compris est indiqué sur le devis ; un tour supplémentaire fait l''objet d''un nouveau devis. '
+  || 'Les fichiers sont livrés en ligne ; le client en conserve lui-même une copie. '
+  || 'Le client peut utiliser les vidéos livrées pour sa propre communication, sans limite de durée. '
+  || 'Sauf refus écrit du client, BORDZZ. peut présenter les images dans son portfolio et sur ses réseaux.')
+on conflict (id) do nothing;
+
+-- Numérotation : D-2026-001 (devis), F-2026-001 (factures), AV-2026-001 (avoirs). Sans trou, par année.
+create table if not exists public.doc_counters (
+  kind text not null,
+  year int not null,
+  last int not null default 0,
+  primary key (kind, year)
+);
+
+-- Le carnet d'adresses des clients
+create table if not exists public.clients (
+  id uuid primary key default gen_random_uuid(),
+  org text not null default '' check (length(org) <= 200),
+  name text not null default '' check (length(name) <= 200),
+  email text not null default '' check (email = '' or email ~ '^[^@\s]+@[^@\s]+\.[^@\s]+$'),
+  phone text not null default '' check (length(phone) <= 40),
+  address text not null default '' check (length(address) <= 500),
+  siren text not null default '' check (length(siren) <= 20),
+  is_pro boolean not null default true,
+  notes text not null default '' check (length(notes) <= 4000),
+  created_at timestamptz not null default now(),
+  check (length(org) + length(name) > 0)
+);
+
+-- Le catalogue : des lignes types. Prix de vente et coût réel facultatifs (chaque devis fixe les siens).
+create table if not exists public.catalog_items (
+  id uuid primary key default gen_random_uuid(),
+  label text not null check (length(label) between 1 and 300),
+  description text not null default '' check (length(description) <= 2000),
+  unit text not null default 'forfait' check (unit in ('forfait', 'jour', 'demi-journée', 'heure', 'km', 'pièce', 'vidéo')),
+  unit_price numeric(10, 2) check (unit_price is null or unit_price between -1000000 and 1000000),
+  unit_cost numeric(10, 2) check (unit_cost is null or unit_cost between 0 and 1000000),
+  optional boolean not null default false,
+  active boolean not null default true,
+  sort int not null default 0,
+  created_at timestamptz not null default now()
+);
+insert into public.catalog_items (label, description, unit, optional, sort)
+select * from (values
+  ('Tournage', 'Opérateur caméra, matériel compris', 'jour', false, 10),
+  ('Tournage (demi-journée)', 'Opérateur caméra, matériel compris', 'demi-journée', false, 20),
+  ('Montage aftermovie', 'Film de 1 à 3 minutes, étalonnage et mixage son compris', 'forfait', false, 30),
+  ('Montage clip', 'Montage, étalonnage et effets', 'forfait', false, 40),
+  ('Teaser', 'Moins de 30 secondes, pour annoncer le film', 'vidéo', true, 50),
+  ('Version verticale', 'Format 9:16 pour Reels, TikTok, Shorts', 'vidéo', true, 60),
+  ('Captation complète du live', 'Concert ou spectacle filmé en entier', 'forfait', true, 70),
+  ('Photos', 'Sélection retouchée', 'forfait', true, 80),
+  ('Prises de vue au drone', 'Selon les autorisations de vol', 'jour', true, 90),
+  ('Frais de déplacement', 'Aller-retour depuis Bordeaux', 'km', false, 100)
+) as v(label, description, unit, optional, sort)
+where not exists (select 1 from public.catalog_items);
+
+-- Les devis
+create table if not exists public.quotes (
+  id uuid primary key default gen_random_uuid(),
+  number text not null unique,
+  status text not null default 'draft'
+    check (status in ('draft', 'sent', 'viewed', 'accepted', 'refused', 'expired', 'invoiced', 'paid', 'cancelled')),
+  client_id uuid references public.clients(id) on delete set null,
+  client jsonb not null default '{}'::jsonb check (jsonb_typeof(client) = 'object'),
+  title text not null default '' check (length(title) <= 200),
+  event_date date,
+  event_place text not null default '' check (length(event_place) <= 200),
+  intro text not null default '' check (length(intro) <= 4000),
+  lines jsonb not null default '[]'::jsonb check (jsonb_typeof(lines) = 'array'),
+  discount_pct numeric(5, 2) not null default 0 check (discount_pct between 0 and 100),
+  discount_label text not null default '' check (length(discount_label) <= 120),
+  deposit_pct numeric(5, 2) not null default 30 check (deposit_pct between 0 and 100),
+  vat_mode text not null default 'franchise' check (vat_mode in ('franchise', 'assujetti')),
+  vat_rate numeric(5, 2) not null default 20 check (vat_rate between 0 and 100),
+  rounds_allowed int not null default 2 check (rounds_allowed between 0 and 20),
+  auto_project boolean not null default true,
+  valid_until date not null,
+  notes text not null default '' check (length(notes) <= 4000),
+  internal_notes text not null default '' check (length(internal_notes) <= 4000),
+  totals jsonb not null default '{}'::jsonb,
+  revision int not null default 0,
+  public_token text not null unique,
+  sent_at timestamptz,
+  reminded_at timestamptz,
+  first_viewed_at timestamptz,
+  last_viewed_at timestamptz,
+  view_count int not null default 0,
+  accepted_at timestamptz,
+  accepted_name text,
+  accepted_via text,
+  accepted_meta jsonb,
+  accepted_snapshot jsonb,
+  org_snapshot jsonb,
+  refused_at timestamptz,
+  refused_reason text,
+  project_id uuid references public.projects(id) on delete set null,
+  project_code text,
+  created_by text not null default '',
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+create index if not exists quotes_status on public.quotes (status, created_at desc);
+
+-- Les factures (et les avoirs, qui annulent une facture)
+create table if not exists public.invoices (
+  id uuid primary key default gen_random_uuid(),
+  number text not null unique,
+  quote_id uuid not null references public.quotes(id) on delete restrict,
+  kind text not null check (kind in ('acompte', 'solde', 'totale', 'avoir')),
+  refers_to uuid references public.invoices(id) on delete restrict,
+  net numeric(12, 2) not null,
+  vat numeric(12, 2) not null default 0,
+  total numeric(12, 2) not null,
+  issued_at timestamptz not null default now(),
+  due date,
+  paid_at timestamptz,
+  pay_method text not null default '',
+  cancelled_at timestamptz,
+  reminded_at timestamptz,
+  snapshot jsonb not null,
+  created_by text not null default ''
+);
+create index if not exists invoices_quote on public.invoices (quote_id, issued_at);
+
+-- Chaque mail d'un devis est rattaché au devis (pour le voir et le renvoyer depuis sa fiche)
+alter table public.mail_log add column if not exists quote_id uuid references public.quotes(id) on delete set null;
+create index if not exists mail_log_quote on public.mail_log (quote_id, at desc);
+
+-- Aujourd'hui, à Paris
+create or replace function public._today() returns date
+language sql stable as $$ select (now() at time zone 'Europe/Paris')::date $$;
+
+-- Montant à la française : 1 234,50 € (espaces insécables)
+create or replace function public._eur(x numeric) returns text
+language sql immutable as $$
+  select case when x < 0 then '-' else '' end
+    || regexp_replace(split_part(t, '.', 1), '(\d)(?=(\d{3})+$)', '\1' || chr(160), 'g') || ',' || split_part(t, '.', 2) || chr(160) || '€'
+  from (select to_char(abs(round(coalesce(x, 0), 2)), 'FM999999999990.00') as t) s
+$$;
+
+-- Vérifie et nettoie les lignes d'un devis
+create or replace function public._clean_lines(p jsonb) returns jsonb
+language plpgsql immutable as $$
+declare
+  res jsonb := '[]'::jsonb;
+  l jsonb;
+  q numeric;
+  pr numeric;
+  co numeric;
+  opt boolean;
+begin
+  if p is null or jsonb_typeof(p) <> 'array' then return '[]'::jsonb; end if;
+  if jsonb_array_length(p) > 100 then raise exception 'Trop de lignes (100 au plus).'; end if;
+  for l in select * from jsonb_array_elements(p) loop
+    if jsonb_typeof(l) <> 'object' or coalesce(trim(l ->> 'label'), '') = '' then continue; end if;
+    begin
+      q := coalesce(nullif(trim(l ->> 'qty'), '')::numeric, 1);
+      pr := coalesce(nullif(trim(l ->> 'unit_price'), '')::numeric, 0);
+      co := nullif(trim(l ->> 'unit_cost'), '')::numeric;
+    exception when others then
+      raise exception 'Nombre illisible sur la ligne « % ».', left(l ->> 'label', 60);
+    end;
+    if q < 0 or q > 100000 then raise exception 'Quantité invalide sur la ligne « % ».', left(l ->> 'label', 60); end if;
+    if abs(pr) > 1000000 or (co is not null and (co < 0 or co > 1000000)) then
+      raise exception 'Prix invalide sur la ligne « % ».', left(l ->> 'label', 60);
+    end if;
+    opt := coalesce(l ->> 'optional' = 'true', false);
+    res := res || jsonb_build_array(jsonb_build_object(
+      'label', left(trim(l ->> 'label'), 300),
+      'description', left(coalesce(l ->> 'description', ''), 2000),
+      'qty', round(q, 2),
+      'unit', case when l ->> 'unit' in ('forfait', 'jour', 'demi-journée', 'heure', 'km', 'pièce', 'vidéo') then l ->> 'unit' else 'forfait' end,
+      'unit_price', round(pr, 2),
+      'unit_cost', round(co, 2),
+      'optional', opt,
+      'included', case when opt then coalesce(l ->> 'included' = 'true', false) else true end
+    ));
+  end loop;
+  return res;
+end $$;
+
+-- Les totaux d'un devis (les options non retenues ne comptent pas). Même calcul dans devis/devis-core.js.
+create or replace function public._quote_totals(p_lines jsonb, p_discount numeric, p_vat_mode text, p_vat_rate numeric, p_deposit numeric)
+returns jsonb
+language plpgsql immutable as $$
+declare
+  l jsonb;
+  sub numeric := 0;
+  opt numeric := 0;
+  cost numeric := 0;
+  has_cost boolean := false;
+  line numeric;
+  disc numeric;
+  net numeric;
+  vat numeric;
+  total numeric;
+begin
+  for l in select * from jsonb_array_elements(coalesce(p_lines, '[]'::jsonb)) loop
+    line := round((l ->> 'qty')::numeric * (l ->> 'unit_price')::numeric, 2);
+    if (l ->> 'optional') = 'true' and (l ->> 'included') is distinct from 'true' then
+      opt := opt + line;
+      continue;
+    end if;
+    sub := sub + line;
+    if l ->> 'unit_cost' is not null then
+      cost := cost + round((l ->> 'qty')::numeric * (l ->> 'unit_cost')::numeric, 2);
+      has_cost := true;
+    end if;
+  end loop;
+  disc := round(sub * coalesce(p_discount, 0) / 100, 2);
+  net := sub - disc;
+  vat := case when p_vat_mode = 'assujetti' then round(net * coalesce(p_vat_rate, 0) / 100, 2) else 0 end;
+  total := net + vat;
+  return jsonb_build_object(
+    'subtotal', sub, 'discount', disc, 'net', net, 'vat', vat, 'total', total,
+    'deposit', round(total * coalesce(p_deposit, 0) / 100, 2),
+    'options_left', opt,
+    'cost', case when has_cost then cost end,
+    'margin', case when has_cost then net - cost end
+  );
+end $$;
+
+-- Prochain numéro. Le compteur est verrouillé jusqu'à la fin de l'opération : si elle échoue, il n'avance pas (pas de trou).
+create or replace function public._next_number(p_kind text) returns text
+language plpgsql security definer set search_path = public as $$
+declare
+  y int := extract(year from public._today())::int;
+  n int;
+begin
+  insert into public.doc_counters (kind, year, last) values (p_kind, y, 1)
+    on conflict (kind, year) do update set last = public.doc_counters.last + 1
+    returning last into n;
+  return p_kind || '-' || y || '-' || lpad(n::text, 3, '0');
+end $$;
+
+-- Les mentions de l'association, telles que le client les voit
+create or replace function public._org_public() returns jsonb
+language sql stable security definer set search_path = public as $$
+  select jsonb_build_object('name', name, 'legal_form', legal_form, 'address', address, 'siret', siret, 'rna', rna, 'ape', ape,
+    'email', email, 'phone', phone, 'website', website, 'vat_number', vat_number, 'vat_mention', vat_mention,
+    'iban', iban, 'bic', bic, 'payment_days', payment_days, 'terms', terms)
+  from public.org_settings where id = 1
+$$;
+
+-- Ce que le client voit d'un devis (pour savoir si une modification en fait une nouvelle révision)
+create or replace function public._quote_content(q public.quotes) returns jsonb
+language sql immutable as $$
+  select jsonb_build_object('c', q.client, 't', q.title, 'ed', q.event_date, 'ep', q.event_place, 'i', q.intro,
+    'l', (select coalesce(jsonb_agg(x - 'unit_cost'), '[]'::jsonb) from jsonb_array_elements(q.lines) x),
+    'd', q.discount_pct, 'dl', q.discount_label, 'dp', q.deposit_pct, 'v', q.vat_mode, 'vr', q.vat_rate,
+    'r', q.rounds_allowed, 'vu', q.valid_until, 'n', q.notes)
+$$;
+
+-- Droits : tout est réservé à l'équipe
+alter table public.org_settings enable row level security;
+alter table public.doc_counters enable row level security;
+alter table public.clients enable row level security;
+alter table public.catalog_items enable row level security;
+alter table public.quotes enable row level security;
+alter table public.invoices enable row level security;
+revoke all on public.org_settings, public.doc_counters, public.clients, public.catalog_items, public.quotes, public.invoices
+  from anon, authenticated;
+
+grant select on public.org_settings to authenticated;
+grant update (name, legal_form, address, siret, rna, ape, email, phone, website, vat_mode, vat_rate, vat_number, vat_mention,
+  iban, bic, deposit_pct, validity_days, payment_days, terms, updated_at) on public.org_settings to authenticated;
+drop policy if exists org_team_read on public.org_settings;
+create policy org_team_read on public.org_settings for select to authenticated using (public.is_team());
+drop policy if exists org_team_update on public.org_settings;
+create policy org_team_update on public.org_settings for update to authenticated using (public.is_team()) with check (public.is_team());
+
+grant select, insert, update, delete on public.clients, public.catalog_items to authenticated;
+drop policy if exists clients_team on public.clients;
+create policy clients_team on public.clients for all to authenticated using (public.is_team()) with check (public.is_team());
+drop policy if exists catalog_team on public.catalog_items;
+create policy catalog_team on public.catalog_items for all to authenticated using (public.is_team()) with check (public.is_team());
+
+-- Devis et factures : lecture directe pour l'équipe ; toute écriture passe par les fonctions ci-dessous (règles métier)
+grant select on public.quotes, public.invoices to authenticated;
+drop policy if exists quotes_team_read on public.quotes;
+create policy quotes_team_read on public.quotes for select to authenticated using (public.is_team());
+drop policy if exists invoices_team_read on public.invoices;
+create policy invoices_team_read on public.invoices for select to authenticated using (public.is_team());
+
+-- Enregistrer un devis (nouveau, brouillon, ou déjà envoyé : le client voit alors la nouvelle révision au même lien).
+-- Un devis accepté, refusé ou annulé est figé : seules les notes internes restent modifiables.
+create or replace function public.quote_save(p jsonb) returns uuid
+language plpgsql security definer set search_path = public, extensions as $$
+declare
+  st public.org_settings%rowtype;
+  q public.quotes%rowtype;
+  n public.quotes%rowtype;
+  qid uuid := nullif(p ->> 'id', '')::uuid;
+  cid uuid := nullif(p ->> 'client_id', '')::uuid;
+  c jsonb := coalesce(p -> 'client', '{}'::jsonb);
+begin
+  if not public.is_team() then raise exception 'Réservé à l''équipe BORDZZ.'; end if;
+  select * into st from public.org_settings where id = 1;
+  if qid is not null then
+    select * into q from public.quotes where id = qid for update;
+    if not found then raise exception 'Devis introuvable.'; end if;
+    if q.status not in ('draft', 'sent', 'viewed', 'expired') then
+      update public.quotes set internal_notes = left(coalesce(p ->> 'internal_notes', q.internal_notes), 4000), updated_at = now() where id = qid;
+      return qid;
+    end if;
+  end if;
+
+  -- Le client : copié dans le devis (le devis ne change pas si la fiche change), et rangé dans le carnet si demandé
+  n.client := jsonb_build_object(
+    'org', left(trim(coalesce(c ->> 'org', '')), 200), 'name', left(trim(coalesce(c ->> 'name', '')), 200),
+    'email', lower(left(trim(coalesce(c ->> 'email', '')), 200)), 'phone', left(trim(coalesce(c ->> 'phone', '')), 40),
+    'address', left(trim(coalesce(c ->> 'address', '')), 500), 'siren', left(trim(coalesce(c ->> 'siren', '')), 20),
+    'is_pro', coalesce(c ->> 'is_pro', 'true') <> 'false');
+  if (n.client ->> 'email') <> '' and (n.client ->> 'email') !~ '^[^@\s]+@[^@\s]+\.[^@\s]+$' then
+    raise exception 'L''email du client n''a pas l''air valide.';
+  end if;
+  if cid is not null and not exists (select 1 from public.clients where id = cid) then cid := null; end if;
+  if coalesce(p ->> 'save_client', 'false') = 'true' and length((n.client ->> 'org') || (n.client ->> 'name')) > 0 then
+    if cid is null then
+      insert into public.clients (org, name, email, phone, address, siren, is_pro)
+        values (n.client ->> 'org', n.client ->> 'name', n.client ->> 'email', n.client ->> 'phone', n.client ->> 'address',
+                n.client ->> 'siren', (n.client ->> 'is_pro')::boolean)
+        returning id into cid;
+    else
+      update public.clients set org = n.client ->> 'org', name = n.client ->> 'name', email = n.client ->> 'email',
+        phone = n.client ->> 'phone', address = n.client ->> 'address', siren = n.client ->> 'siren',
+        is_pro = (n.client ->> 'is_pro')::boolean
+      where id = cid;
+    end if;
+  end if;
+
+  begin
+    n.title := left(trim(coalesce(p ->> 'title', '')), 200);
+    n.event_date := nullif(p ->> 'event_date', '')::date;
+    n.event_place := left(trim(coalesce(p ->> 'event_place', '')), 200);
+    n.intro := left(coalesce(p ->> 'intro', ''), 4000);
+    n.notes := left(coalesce(p ->> 'notes', ''), 4000);
+    n.internal_notes := left(coalesce(p ->> 'internal_notes', ''), 4000);
+    n.discount_pct := coalesce(nullif(p ->> 'discount_pct', '')::numeric, 0);
+    n.discount_label := left(trim(coalesce(p ->> 'discount_label', '')), 120);
+    n.deposit_pct := coalesce(nullif(p ->> 'deposit_pct', '')::numeric, q.deposit_pct, st.deposit_pct);
+    n.vat_mode := coalesce(nullif(p ->> 'vat_mode', ''), q.vat_mode, st.vat_mode);
+    n.vat_rate := coalesce(nullif(p ->> 'vat_rate', '')::numeric, q.vat_rate, st.vat_rate);
+    n.rounds_allowed := coalesce(nullif(p ->> 'rounds_allowed', '')::int, q.rounds_allowed, 2);
+    n.auto_project := coalesce(p ->> 'auto_project', 'true') <> 'false';
+    n.valid_until := coalesce(nullif(p ->> 'valid_until', '')::date, q.valid_until, public._today() + st.validity_days);
+  exception when invalid_datetime_format or datetime_field_overflow or invalid_text_representation or numeric_value_out_of_range then
+    raise exception 'Une date ou un nombre du devis est illisible.';
+  end;
+  if n.discount_pct not between 0 and 100 or n.deposit_pct not between 0 and 100 or n.vat_rate not between 0 and 100 then
+    raise exception 'Remise, acompte et TVA : entre 0 et 100 %%.';
+  end if;
+  if n.rounds_allowed not between 0 and 20 then raise exception 'Tours de retours : entre 0 et 20.'; end if;
+  if n.vat_mode not in ('franchise', 'assujetti') then raise exception 'Régime de TVA inconnu.'; end if;
+  n.lines := public._clean_lines(p -> 'lines');
+  n.totals := public._quote_totals(n.lines, n.discount_pct, n.vat_mode, n.vat_rate, n.deposit_pct);
+
+  if qid is null then
+    insert into public.quotes (number, status, client_id, client, title, event_date, event_place, intro, lines, discount_pct, discount_label,
+      deposit_pct, vat_mode, vat_rate, rounds_allowed, auto_project, valid_until, notes, internal_notes, totals, public_token, created_by)
+    values (public._next_number('D'), 'draft', cid, n.client, n.title, n.event_date, n.event_place, n.intro, n.lines, n.discount_pct,
+      n.discount_label, n.deposit_pct, n.vat_mode, n.vat_rate, n.rounds_allowed, n.auto_project, n.valid_until, n.notes, n.internal_notes,
+      n.totals, encode(extensions.gen_random_bytes(24), 'hex'), public.my_name(null))
+    returning id into qid;
+    return qid;
+  end if;
+
+  n.id := qid;
+  update public.quotes set
+    client_id = cid, client = n.client, title = n.title, event_date = n.event_date, event_place = n.event_place, intro = n.intro,
+    lines = n.lines, discount_pct = n.discount_pct, discount_label = n.discount_label, deposit_pct = n.deposit_pct,
+    vat_mode = n.vat_mode, vat_rate = n.vat_rate, rounds_allowed = n.rounds_allowed, auto_project = n.auto_project,
+    valid_until = n.valid_until, notes = n.notes, internal_notes = n.internal_notes, totals = n.totals,
+    revision = q.revision + case when q.status <> 'draft' and public._quote_content(q) is distinct from public._quote_content(n) then 1 else 0 end,
+    -- Prolonger un devis expiré le remet en circulation
+    status = case when q.status = 'expired' and n.valid_until >= public._today()
+                  then case when q.first_viewed_at is not null then 'viewed' else 'sent' end else q.status end,
+    updated_at = now()
+  where id = qid;
+  return qid;
+end $$;
+
+-- Les mails des devis et des factures (au client, ou à la boîte de l'équipe). N'échoue jamais.
+create or replace function public._notify_quote(p_kind text, qid uuid, p_inv uuid default null) returns void
+language plpgsql security definer set search_path = public, extensions as $$
+declare
+  c jsonb := public._mail_conf();
+  q public.quotes%rowtype;
+  inv public.invoices%rowtype;
+  org jsonb;
+  link text;
+  t text;
+  who text;
+  client_to jsonb;
+  crew jsonb;
+  foot_client text;
+  foot_team text := 'BORDZZ &middot; espace équipe<br>Notification envoyée à la boîte de l''équipe.';
+  ttc text;
+  lid bigint := coalesce((select max(id) from public.mail_log), 0);
+begin
+  select * into q from public.quotes where id = qid;
+  if not found then return; end if;
+  org := coalesce(q.org_snapshot, public._org_public());
+  link := 'https://bordzz.fr/devis/?t=' || q.public_token;
+  t := public._esc(coalesce(nullif(q.title, ''), 'votre projet'));
+  who := public._esc(coalesce(nullif(q.client ->> 'org', ''), nullif(q.client ->> 'name', ''), 'le client'));
+  ttc := case when q.vat_mode = 'assujetti' then ' TTC' else '' end;
+  client_to := jsonb_build_array(jsonb_build_object('email', q.client ->> 'email', 'name', q.client ->> 'name'));
+  crew := jsonb_build_array(jsonb_build_object('email', coalesce(nullif(c ->> 'team_inbox', ''), org ->> 'email'), 'name', 'BORDZZ'));
+  foot_client := public._esc(org ->> 'name') || ' &middot; ' || public._esc(org ->> 'legal_form') || ' &middot; SIRET ' || public._esc(org ->> 'siret')
+    || '<br>Une question&nbsp;? Répondez simplement à ce mail.';
+
+  if p_kind = 'quote' then
+    perform public._send_mails('quote', null, client_to,
+      'Devis ' || q.number || ' · ' || coalesce(nullif(q.title, ''), org ->> 'name'),
+      'Devis ' || q.number || case when q.revision > 0 then ' &middot; révision ' || q.revision else '' end, t,
+      public._p('Bonjour[[prenom]],')
+        || public._p('Voici notre devis pour ' || t || '&nbsp;: <b>' || public._eur((q.totals ->> 'total')::numeric) || ttc || '</b>.')
+        || public._p('Sur la page du devis, vous pouvez cocher les options qui vous intéressent, le télécharger en PDF et nous donner votre accord en ligne. '
+           || 'Il est valable jusqu''au ' || to_char(q.valid_until, 'DD/MM/YYYY') || '.'),
+      'Voir le devis', link, foot_client);
+
+  elsif p_kind = 'quote_accepted' then
+    perform public._send_mails('quote_accepted', null, crew,
+      'Devis ' || q.number || ' accepté · ' || public._eur((q.totals ->> 'total')::numeric) || ttc,
+      'Devis accepté', t,
+      public._p('<b>' || public._esc(q.accepted_name) || '</b> (' || who || ') a donné son accord pour le devis <b>' || q.number || '</b> le '
+           || public._fr_date(q.accepted_at) || '&nbsp;: <b>' || public._eur((q.totals ->> 'total')::numeric) || ttc || '</b>'
+           || case when (q.totals ->> 'deposit')::numeric > 0 then ', dont ' || public._eur((q.totals ->> 'deposit')::numeric) || ' d''acompte' else '' end || '.')
+        || public._p(case when q.project_id is not null
+             then 'L''espace client du projet est créé (' || q.rounds_allowed || ' tour' || case when q.rounds_allowed > 1 then 's' else '' end
+                  || ' de retours). Le code du projet est sur la fiche du devis&nbsp;: transmettez-le au client.'
+             else 'Pensez à créer l''espace client du projet si besoin.' end)
+        || public._p('Prochaine étape&nbsp;: la facture d''acompte, en un clic depuis la fiche du devis.'),
+      'Ouvrir le devis', 'https://bordzz.fr/espace/?devis=' || q.id, foot_team);
+    perform public._send_mails('quote_accept_receipt', null, client_to,
+      'Votre accord pour le devis ' || q.number || ' est bien enregistré',
+      'Bon pour accord', t,
+      public._p('Bonjour[[prenom]],')
+        || public._p('Merci&nbsp;! L''accord de ' || public._esc(q.accepted_name) || ' pour le devis ' || q.number || ' ('
+           || public._eur((q.totals ->> 'total')::numeric) || ttc || ') est enregistré depuis le ' || public._fr_date(q.accepted_at)
+           || '. Nous revenons vers vous très vite pour la suite.')
+        || public._p('Le devis accepté reste disponible au même lien, à télécharger en PDF.')
+        || public._alert('<b>Ce n''était pas vous&nbsp;?</b> Répondez tout de suite à ce mail.'),
+      'Voir le devis accepté', link, foot_client);
+
+  elsif p_kind = 'quote_refused' then
+    perform public._send_mails('quote_refused', null, crew,
+      'Devis ' || q.number || ' refusé', 'Devis refusé', t,
+      public._p('Le devis <b>' || q.number || '</b> (' || who || ') a été refusé en ligne.')
+        || case when coalesce(q.refused_reason, '') <> '' then public._p('<b>Raison donnée&nbsp;:</b> ' || public._esc(q.refused_reason)) else '' end,
+      'Ouvrir le devis', 'https://bordzz.fr/espace/?devis=' || q.id, foot_team);
+
+  elsif p_kind = 'invoice' then
+    select * into inv from public.invoices where id = p_inv;
+    if not found then return; end if;
+    perform public._send_mails('invoice', null, client_to,
+      case when inv.kind = 'avoir' then 'Avoir ' else 'Facture ' end || inv.number || ' · ' || coalesce(nullif(q.title, ''), org ->> 'name'),
+      case inv.kind when 'acompte' then 'Facture d''acompte' when 'solde' then 'Facture de solde' when 'avoir' then 'Avoir' else 'Facture' end
+        || ' ' || inv.number, t,
+      public._p('Bonjour[[prenom]],')
+        || case when inv.kind = 'avoir' then
+             public._p('Voici l''avoir ' || inv.number || ', qui annule la facture ' || coalesce(inv.snapshot ->> 'refers_to_number', '') || ' ('
+               || public._eur(abs(inv.total)) || ttc || ').')
+           else
+             public._p('Voici la ' || case inv.kind when 'acompte' then 'facture d''acompte' when 'solde' then 'facture de solde' else 'facture' end
+               || ' ' || inv.number || ' pour ' || t || '&nbsp;: <b>' || public._eur(inv.total) || ttc || '</b>, '
+               || case when inv.due <= public._today() then 'à régler dès réception' else 'à régler avant le ' || to_char(inv.due, 'DD/MM/YYYY') end || '.')
+             || case when coalesce(org ->> 'iban', '') <> '' then
+                  public._p('Par virement&nbsp;: IBAN <b>' || public._esc(org ->> 'iban') || '</b>'
+                    || case when coalesce(org ->> 'bic', '') <> '' then ' &middot; BIC ' || public._esc(org ->> 'bic') else '' end
+                    || ', en indiquant la référence <b>' || inv.number || '</b>.')
+                else '' end
+           end,
+      'Voir et télécharger', link || '&f=' || inv.number, foot_client);
+  end if;
+  -- Rattacher au devis les mails qui viennent de partir
+  update public.mail_log set quote_id = qid where id > lid and project_id is null and quote_id is null;
+exception when others then
+  begin
+    insert into public.mail_log (kind, subject, error, quote_id) values (p_kind, coalesce(q.number, ''), 'Erreur : ' || sqlerrm, qid);
+  exception when others then null;
+  end;
+end $$;
+
+-- Envoyer le devis au client, par mail avec le lien (on peut le renvoyer, par exemple après une révision)
+create or replace function public.quote_send(p_id uuid) returns text
+language plpgsql security definer set search_path = public as $$
+declare
+  q public.quotes%rowtype;
+begin
+  if not public.is_team() then raise exception 'Réservé à l''équipe BORDZZ.'; end if;
+  select * into q from public.quotes where id = p_id for update;
+  if not found then raise exception 'Devis introuvable.'; end if;
+  if q.status not in ('draft', 'sent', 'viewed') then raise exception 'Ce devis ne peut plus être envoyé.'; end if;
+  if coalesce(q.client ->> 'email', '') = '' then raise exception 'Ajoutez l''email du client avant d''envoyer.'; end if;
+  if jsonb_array_length(q.lines) = 0 then raise exception 'Le devis n''a aucune ligne.'; end if;
+  if q.valid_until < public._today() then raise exception 'La date de validité est passée : prolongez-la avant d''envoyer.'; end if;
+  update public.quotes set status = case when status = 'viewed' then 'viewed' else 'sent' end,
+    sent_at = now(), reminded_at = null, updated_at = now() where id = p_id;
+  perform public._notify_quote('quote', p_id);
+  return 'https://bordzz.fr/devis/?t=' || q.public_token;
+end $$;
+
+-- Marquer comme envoyé sans mail (lien envoyé à la main : WhatsApp, Instagram…)
+create or replace function public.quote_mark_sent(p_id uuid) returns text
+language plpgsql security definer set search_path = public as $$
+declare
+  q public.quotes%rowtype;
+begin
+  if not public.is_team() then raise exception 'Réservé à l''équipe BORDZZ.'; end if;
+  select * into q from public.quotes where id = p_id for update;
+  if not found then raise exception 'Devis introuvable.'; end if;
+  if jsonb_array_length(q.lines) = 0 then raise exception 'Le devis n''a aucune ligne.'; end if;
+  if q.status = 'draft' then update public.quotes set status = 'sent', sent_at = now(), updated_at = now() where id = p_id; end if;
+  return 'https://bordzz.fr/devis/?t=' || q.public_token;
+end $$;
+
+-- Copier un devis (nouveau numéro, nouveau lien, en brouillon)
+create or replace function public.quote_duplicate(p_id uuid) returns uuid
+language plpgsql security definer set search_path = public, extensions as $$
+declare
+  q public.quotes%rowtype;
+  st public.org_settings%rowtype;
+  v_lines jsonb;
+  nid uuid;
+begin
+  if not public.is_team() then raise exception 'Réservé à l''équipe BORDZZ.'; end if;
+  select * into q from public.quotes where id = p_id;
+  if not found then raise exception 'Devis introuvable.'; end if;
+  select * into st from public.org_settings where id = 1;
+  -- Les options reprennent leur état « non cochée »
+  select coalesce(jsonb_agg(case when (l ->> 'optional') = 'true' then l || '{"included": false}'::jsonb else l end), '[]'::jsonb)
+    into v_lines from jsonb_array_elements(q.lines) l;
+  insert into public.quotes (number, status, client_id, client, title, event_date, event_place, intro, lines, discount_pct, discount_label,
+    deposit_pct, vat_mode, vat_rate, rounds_allowed, auto_project, valid_until, notes, internal_notes, totals, public_token, created_by)
+  values (public._next_number('D'), 'draft', q.client_id, q.client, q.title, null, q.event_place, q.intro, v_lines, q.discount_pct,
+    q.discount_label, q.deposit_pct, q.vat_mode, q.vat_rate, q.rounds_allowed, q.auto_project, public._today() + st.validity_days, q.notes,
+    left('Copie de ' || q.number || case when q.internal_notes <> '' then E'\n' || q.internal_notes else '' end, 4000),
+    public._quote_totals(v_lines, q.discount_pct, q.vat_mode, q.vat_rate, q.deposit_pct),
+    encode(extensions.gen_random_bytes(24), 'hex'), public.my_name(null))
+  returning id into nid;
+  return nid;
+end $$;
+
+-- Recalcule l'état d'un devis accepté d'après ses factures : accepté → facturé → payé
+create or replace function public._quote_refresh(qid uuid) returns void
+language plpgsql security definer set search_path = public as $$
+declare
+  s text;
+  has_final boolean;
+  all_paid boolean;
+  v text;
+begin
+  select status into s from public.quotes where id = qid;
+  if s not in ('accepted', 'invoiced', 'paid') then return; end if;
+  select exists (select 1 from public.invoices where quote_id = qid and kind in ('solde', 'totale') and cancelled_at is null),
+         not exists (select 1 from public.invoices where quote_id = qid and kind <> 'avoir' and cancelled_at is null and paid_at is null)
+    into has_final, all_paid;
+  v := case when not has_final then 'accepted' when all_paid then 'paid' else 'invoiced' end;
+  update public.quotes set status = v, updated_at = now() where id = qid and status <> v;
+end $$;
+
+-- « Bon pour accord » : le nom tapé, les options choisies, l'heure, l'adresse IP. Crée l'espace client du projet.
+create or replace function public._quote_accept(qid uuid, p_name text, p_chosen int[], p_via text) returns void
+language plpgsql security definer set search_path = public, extensions as $$
+declare
+  q public.quotes%rowtype;
+  v_lines jsonb := '[]'::jsonb;
+  l jsonb;
+  i int := 0;
+  v_totals jsonb;
+  v_code text;
+  pid uuid;
+  b bytea;
+  h jsonb;
+  ip text;
+begin
+  select * into q from public.quotes where id = qid for update;
+  for l in select * from jsonb_array_elements(q.lines) loop
+    v_lines := v_lines || jsonb_build_array(l || jsonb_build_object('included',
+      case when (l ->> 'optional') = 'true' then i = any (coalesce(p_chosen, '{}')) else true end));
+    i := i + 1;
+  end loop;
+  v_totals := public._quote_totals(v_lines, q.discount_pct, q.vat_mode, q.vat_rate, q.deposit_pct);
+  -- La preuve de l'accord : adresse IP et navigateur (en-têtes transmis par Supabase)
+  begin
+    h := nullif(current_setting('request.headers', true), '')::jsonb;
+  exception when others then h := null;
+  end;
+  ip := trim(split_part(coalesce(h ->> 'x-forwarded-for', h ->> 'x-real-ip', ''), ',', 1));
+  -- L'espace client du projet, avec un code à 6 chiffres que seule l'équipe voit
+  pid := q.project_id;
+  if q.auto_project and (pid is null or not exists (select 1 from public.projects where id = pid)) then
+    b := extensions.gen_random_bytes(3);
+    v_code := lpad(((get_byte(b, 0) * 65536 + get_byte(b, 1) * 256 + get_byte(b, 2)) % 1000000)::text, 6, '0');
+    begin
+      pid := public._create_project_core(coalesce(nullif(q.title, ''), q.number),
+        coalesce(nullif(q.client ->> 'org', ''), nullif(q.client ->> 'name', ''), 'Client'), q.rounds_allowed, v_code,
+        case when coalesce(q.client ->> 'email', '') <> ''
+          then jsonb_build_array(jsonb_build_object('email', q.client ->> 'email', 'name', coalesce(q.client ->> 'name', '')))
+          else '[]'::jsonb end);
+    exception when others then
+      pid := null;
+      v_code := null;
+    end;
+  else
+    v_code := q.project_code;
+  end if;
+  update public.quotes set status = 'accepted', accepted_at = now(), accepted_name = left(trim(p_name), 120), accepted_via = p_via,
+    accepted_meta = jsonb_build_object('ip', nullif(ip, ''), 'agent', left(coalesce(h ->> 'user-agent', ''), 300), 'by', case when p_via = 'équipe' then public.my_name(null) end),
+    accepted_snapshot = jsonb_build_object('lines', q.lines, 'totals', q.totals, 'revision', q.revision),
+    lines = v_lines, totals = v_totals, org_snapshot = public._org_public(),
+    project_id = pid, project_code = v_code, updated_at = now()
+  where id = qid;
+end $$;
+
+-- L'équipe enregistre un accord donné hors du lien (signature papier, mail…). Les options cochées dans le devis sont retenues.
+create or replace function public.quote_mark_accepted(p_id uuid, p_name text) returns void
+language plpgsql security definer set search_path = public as $$
+declare
+  q public.quotes%rowtype;
+  chosen int[];
+begin
+  if not public.is_team() then raise exception 'Réservé à l''équipe BORDZZ.'; end if;
+  if length(trim(coalesce(p_name, ''))) < 2 then raise exception 'Indiquez qui a donné son accord.'; end if;
+  select * into q from public.quotes where id = p_id for update;
+  if not found then raise exception 'Devis introuvable.'; end if;
+  if q.status not in ('draft', 'sent', 'viewed', 'expired') then raise exception 'Ce devis ne peut pas être marqué accepté.'; end if;
+  if jsonb_array_length(q.lines) = 0 then raise exception 'Le devis n''a aucune ligne.'; end if;
+  select coalesce(array_agg(o - 1), '{}') into chosen
+    from jsonb_array_elements(q.lines) with ordinality as x(l, o) where (l ->> 'optional') = 'true' and (l ->> 'included') = 'true';
+  perform public._quote_accept(p_id, p_name, chosen, 'équipe');
+end $$;
+
+-- Annuler, rouvrir, supprimer un brouillon, revenir sur un accord
+create or replace function public.quote_set_status(p_id uuid, p_action text) returns void
+language plpgsql security definer set search_path = public as $$
+declare
+  q public.quotes%rowtype;
+begin
+  if not public.is_team() then raise exception 'Réservé à l''équipe BORDZZ.'; end if;
+  select * into q from public.quotes where id = p_id for update;
+  if not found then raise exception 'Devis introuvable.'; end if;
+  if p_action = 'cancel' then
+    if exists (select 1 from public.invoices where quote_id = p_id and kind <> 'avoir' and cancelled_at is null) then
+      raise exception 'Ce devis a des factures : annulez-les d''abord par un avoir.';
+    end if;
+    update public.quotes set status = 'cancelled', updated_at = now() where id = p_id;
+  elsif p_action = 'reopen' then
+    if q.status not in ('refused', 'cancelled', 'expired') then raise exception 'Ce devis ne peut pas être rouvert.'; end if;
+    update public.quotes set status = 'draft', refused_at = null, refused_reason = null,
+      valid_until = greatest(valid_until, public._today() + (select validity_days from public.org_settings where id = 1)), updated_at = now()
+    where id = p_id;
+  elsif p_action = 'unaccept' then
+    if q.status <> 'accepted' then raise exception 'Ce devis n''est pas (ou plus seulement) accepté.'; end if;
+    if exists (select 1 from public.invoices where quote_id = p_id and kind <> 'avoir' and cancelled_at is null) then
+      raise exception 'Ce devis a des factures : annulez-les d''abord par un avoir.';
+    end if;
+    -- Le projet créé reste (il sera réutilisé si le devis est de nouveau accepté)
+    update public.quotes set status = case when sent_at is null then 'draft' when first_viewed_at is null then 'sent' else 'viewed' end,
+      lines = coalesce(accepted_snapshot -> 'lines', lines), totals = coalesce(accepted_snapshot -> 'totals', totals),
+      accepted_at = null, accepted_name = null, accepted_via = null, accepted_meta = null, accepted_snapshot = null, org_snapshot = null,
+      valid_until = greatest(valid_until, public._today()), updated_at = now()
+    where id = p_id;
+  elsif p_action = 'delete' then
+    if q.status <> 'draft' or q.sent_at is not null or q.accepted_at is not null then
+      raise exception 'Seul un brouillon jamais envoyé peut être supprimé (sinon : l''annuler).';
+    end if;
+    delete from public.quotes where id = p_id;
+  else
+    raise exception 'Action inconnue.';
+  end if;
+end $$;
+
+-- Facturer un devis accepté : la facture d'acompte, puis la facture finale (solde, ou facture unique s'il n'y a pas eu d'acompte)
+create or replace function public.invoice_create(p_quote uuid, p_kind text, p_send boolean default true) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare
+  q public.quotes%rowtype;
+  st public.org_settings%rowtype;
+  v_kind text;
+  v_num text;
+  v_net numeric;
+  v_vat numeric;
+  v_total numeric;
+  v_due date;
+  deps jsonb;
+  dep_net numeric;
+  dep_vat numeric;
+  dep_total numeric;
+  iid uuid;
+begin
+  if not public.is_team() then raise exception 'Réservé à l''équipe BORDZZ.'; end if;
+  select * into q from public.quotes where id = p_quote for update;
+  if not found then raise exception 'Devis introuvable.'; end if;
+  if q.status not in ('accepted', 'invoiced', 'paid') then raise exception 'Le devis doit être accepté avant d''être facturé.'; end if;
+  if exists (select 1 from public.invoices where quote_id = q.id and kind in ('solde', 'totale') and cancelled_at is null) then
+    raise exception 'Ce devis a déjà sa facture finale.';
+  end if;
+  select * into st from public.org_settings where id = 1;
+  select coalesce(jsonb_agg(jsonb_build_object('number', number, 'total', total, 'issued_at', issued_at, 'paid_at', paid_at) order by issued_at), '[]'::jsonb),
+         coalesce(sum(net), 0), coalesce(sum(vat), 0), coalesce(sum(total), 0)
+    into deps, dep_net, dep_vat, dep_total
+    from public.invoices where quote_id = q.id and kind = 'acompte' and cancelled_at is null;
+
+  if p_kind = 'acompte' then
+    if dep_total <> 0 then raise exception 'Ce devis a déjà sa facture d''acompte.'; end if;
+    v_kind := 'acompte';
+    v_total := (q.totals ->> 'deposit')::numeric;
+    if coalesce(v_total, 0) <= 0 then raise exception 'Pas d''acompte prévu sur ce devis.'; end if;
+    v_vat := case when q.vat_mode = 'assujetti' then round(v_total - v_total / (1 + q.vat_rate / 100), 2) else 0 end;
+    v_net := v_total - v_vat;
+    v_due := public._today();
+  elsif p_kind = 'final' then
+    v_kind := case when dep_total <> 0 then 'solde' else 'totale' end;
+    v_net := (q.totals ->> 'net')::numeric - dep_net;
+    v_vat := (q.totals ->> 'vat')::numeric - dep_vat;
+    v_total := (q.totals ->> 'total')::numeric - dep_total;
+    v_due := public._today() + st.payment_days;
+  else
+    raise exception 'Type de facture inconnu.';
+  end if;
+
+  v_num := public._next_number('F');
+  insert into public.invoices (number, quote_id, kind, net, vat, total, due, snapshot, created_by)
+  values (v_num, q.id, v_kind, v_net, v_vat, v_total, v_due, jsonb_build_object(
+      'org', public._org_public(),
+      'client', q.client - 'email' - 'phone',
+      'title', q.title, 'event_date', q.event_date, 'event_place', q.event_place,
+      'quote_number', q.number, 'accepted_at', q.accepted_at, 'accepted_name', q.accepted_name,
+      'lines', (select coalesce(jsonb_agg(l - 'unit_cost'), '[]'::jsonb) from jsonb_array_elements(q.lines) l
+                where (l ->> 'optional') <> 'true' or (l ->> 'included') = 'true'),
+      'discount_pct', q.discount_pct, 'discount_label', q.discount_label,
+      'vat_mode', q.vat_mode, 'vat_rate', q.vat_rate, 'deposit_pct', q.deposit_pct,
+      'totals', q.totals - 'cost' - 'margin' - 'options_left',
+      'deposits', case when v_kind = 'solde' then deps else '[]'::jsonb end),
+    public.my_name(null))
+  returning id into iid;
+  perform public._quote_refresh(q.id);
+  if p_send and coalesce(q.client ->> 'email', '') <> '' then perform public._notify_quote('invoice', q.id, iid); end if;
+  return jsonb_build_object('id', iid, 'number', v_num);
+end $$;
+
+-- Renvoyer une facture par mail
+create or replace function public.invoice_send(p_id uuid) returns void
+language plpgsql security definer set search_path = public as $$
+declare
+  inv public.invoices%rowtype;
+begin
+  if not public.is_team() then raise exception 'Réservé à l''équipe BORDZZ.'; end if;
+  select * into inv from public.invoices where id = p_id;
+  if not found then raise exception 'Facture introuvable.'; end if;
+  if not exists (select 1 from public.quotes where id = inv.quote_id and coalesce(client ->> 'email', '') <> '') then
+    raise exception 'Le devis n''a pas d''email client.';
+  end if;
+  perform public._notify_quote('invoice', inv.quote_id, p_id);
+end $$;
+
+-- Marquer une facture payée (ou revenir dessus)
+create or replace function public.invoice_set_paid(p_id uuid, p_paid boolean, p_method text default '', p_date date default null) returns void
+language plpgsql security definer set search_path = public as $$
+declare
+  inv public.invoices%rowtype;
+begin
+  if not public.is_team() then raise exception 'Réservé à l''équipe BORDZZ.'; end if;
+  select * into inv from public.invoices where id = p_id for update;
+  if not found then raise exception 'Facture introuvable.'; end if;
+  if inv.kind = 'avoir' then raise exception 'Un avoir ne se paie pas.'; end if;
+  if inv.cancelled_at is not null and p_paid then raise exception 'Cette facture est annulée par un avoir.'; end if;
+  if p_date is not null and (p_date > public._today() or p_date < (inv.issued_at at time zone 'Europe/Paris')::date - 400) then
+    raise exception 'Date de paiement invalide.';
+  end if;
+  update public.invoices set
+    paid_at = case when p_paid then coalesce((p_date::timestamp + interval '12 hours') at time zone 'Europe/Paris', now()) end,
+    pay_method = case when p_paid then left(trim(coalesce(p_method, '')), 40) else '' end
+  where id = p_id;
+  perform public._quote_refresh(inv.quote_id);
+end $$;
+
+-- Annuler une facture : un avoir du même montant, en négatif. La facture d'origine reste (elle ne se supprime jamais).
+create or replace function public.invoice_cancel(p_id uuid, p_reason text) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare
+  inv public.invoices%rowtype;
+  v_num text;
+  aid uuid;
+begin
+  if not public.is_team() then raise exception 'Réservé à l''équipe BORDZZ.'; end if;
+  if length(trim(coalesce(p_reason, ''))) < 3 then raise exception 'Indiquez la raison de l''annulation (elle figure sur l''avoir).'; end if;
+  select * into inv from public.invoices where id = p_id for update;
+  if not found then raise exception 'Facture introuvable.'; end if;
+  if inv.kind = 'avoir' then raise exception 'Un avoir ne s''annule pas.'; end if;
+  if inv.cancelled_at is not null then raise exception 'Cette facture est déjà annulée.'; end if;
+  if inv.kind = 'acompte' and exists (select 1 from public.invoices where quote_id = inv.quote_id and kind = 'solde' and cancelled_at is null) then
+    raise exception 'Annulez d''abord la facture de solde, qui déduit cet acompte.';
+  end if;
+  v_num := public._next_number('AV');
+  insert into public.invoices (number, quote_id, kind, refers_to, net, vat, total, snapshot, created_by)
+  values (v_num, inv.quote_id, 'avoir', inv.id, -inv.net, -inv.vat, -inv.total,
+    inv.snapshot || jsonb_build_object('org', public._org_public(), 'refers_to_number', inv.number, 'refers_to_kind', inv.kind,
+      'refers_to_date', inv.issued_at, 'reason', left(trim(p_reason), 500), 'was_paid', inv.paid_at is not null),
+    public.my_name(null))
+  returning id into aid;
+  update public.invoices set cancelled_at = now() where id = p_id;
+  perform public._quote_refresh(inv.quote_id);
+  return jsonb_build_object('id', aid, 'number', v_num);
+end $$;
+
+-- Ce que le client voit par le lien secret (jamais les coûts, la marge ni les notes internes)
+create or replace function public._quote_public_view(q public.quotes) returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+declare
+  inv jsonb;
+begin
+  select coalesce(jsonb_agg(jsonb_build_object('number', i.number, 'kind', i.kind, 'net', i.net, 'vat', i.vat, 'total', i.total,
+      'issued_at', i.issued_at, 'due', i.due, 'paid_at', i.paid_at, 'cancelled_at', i.cancelled_at, 'snapshot', i.snapshot)
+      order by i.issued_at), '[]'::jsonb)
+    into inv from public.invoices i where i.quote_id = q.id;
+  return jsonb_build_object(
+    'number', q.number, 'status', q.status, 'revision', q.revision, 'title', q.title, 'event_date', q.event_date,
+    'event_place', q.event_place, 'intro', q.intro, 'notes', q.notes, 'rounds_allowed', q.rounds_allowed,
+    'valid_until', q.valid_until, 'date', coalesce(q.sent_at, q.created_at),
+    'client', q.client - 'email' - 'phone',
+    'lines', (select coalesce(jsonb_agg(l - 'unit_cost'), '[]'::jsonb) from jsonb_array_elements(q.lines) l),
+    'discount_pct', q.discount_pct, 'discount_label', q.discount_label, 'deposit_pct', q.deposit_pct,
+    'vat_mode', q.vat_mode, 'vat_rate', q.vat_rate,
+    'totals', q.totals - 'cost' - 'margin',
+    'accepted_at', q.accepted_at, 'accepted_name', q.accepted_name, 'refused_at', q.refused_at,
+    'org', coalesce(q.org_snapshot, public._org_public()),
+    'invoices', inv
+  );
+end $$;
+
+-- Le client ouvre son lien (p_track = false : ouverture par l'équipe, non comptée)
+create or replace function public.quote_public(p_token text, p_track boolean default true) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare
+  q public.quotes%rowtype;
+begin
+  if coalesce(p_token, '') !~ '^[0-9a-f]{48}$' then raise exception 'Lien invalide.'; end if;
+  select * into q from public.quotes where public_token = p_token and status not in ('draft', 'cancelled') for update;
+  if not found then raise exception 'Ce devis n''existe pas, ou n''est plus disponible.'; end if;
+  if q.status in ('sent', 'viewed') and q.valid_until < public._today() then
+    update public.quotes set status = 'expired' where id = q.id returning * into q;
+  end if;
+  if coalesce(p_track, true) then
+    update public.quotes set
+      status = case when status = 'sent' then 'viewed' else status end,
+      first_viewed_at = coalesce(first_viewed_at, now()), last_viewed_at = now(), view_count = view_count + 1
+    where id = q.id
+    returning * into q;
+  end if;
+  return public._quote_public_view(q);
+end $$;
+
+create or replace function public.quote_accept(p_token text, p_name text, p_options jsonb default '[]'::jsonb) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare
+  q public.quotes%rowtype;
+  chosen int[];
+begin
+  if coalesce(p_token, '') !~ '^[0-9a-f]{48}$' then raise exception 'Lien invalide.'; end if;
+  if length(trim(coalesce(p_name, ''))) < 3 then raise exception 'Écrivez votre prénom et votre nom.'; end if;
+  select * into q from public.quotes where public_token = p_token for update;
+  if not found or q.status in ('draft', 'cancelled') then raise exception 'Ce devis n''existe pas, ou n''est plus disponible.'; end if;
+  if q.status in ('accepted', 'invoiced', 'paid') then raise exception 'Ce devis est déjà accepté.'; end if;
+  if q.status = 'refused' then raise exception 'Ce devis a été refusé : demandez-en un nouveau à l''équipe.'; end if;
+  if q.status = 'expired' or q.valid_until < public._today() then raise exception 'Ce devis n''est plus valable : demandez à l''équipe de le prolonger.'; end if;
+  begin
+    select coalesce(array_agg(distinct x::int), '{}') into chosen
+      from jsonb_array_elements_text(case when jsonb_typeof(p_options) = 'array' then p_options else '[]'::jsonb end) x;
+  exception when others then
+    raise exception 'Options illisibles.';
+  end;
+  perform public._quote_accept(q.id, p_name, chosen, 'lien');
+  perform public._notify_quote('quote_accepted', q.id);
+  return public._quote_public_view((select x from public.quotes x where x.id = q.id));
+end $$;
+
+create or replace function public.quote_refuse(p_token text, p_reason text) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare
+  q public.quotes%rowtype;
+begin
+  if coalesce(p_token, '') !~ '^[0-9a-f]{48}$' then raise exception 'Lien invalide.'; end if;
+  select * into q from public.quotes where public_token = p_token for update;
+  if not found or q.status not in ('sent', 'viewed', 'expired') then raise exception 'Ce devis ne peut pas être refusé.'; end if;
+  update public.quotes set status = 'refused', refused_at = now(), refused_reason = left(trim(coalesce(p_reason, '')), 1000), updated_at = now()
+  where id = q.id returning * into q;
+  perform public._notify_quote('quote_refused', q.id);
+  return public._quote_public_view(q);
+end $$;
+
+-- Chaque matin : les devis périmés passent « expirés », et l'équipe reçoit la liste de ce qu'il faut relancer
+-- (devis sans réponse depuis 7 jours, factures en retard). Une fois par semaine au plus pour chaque document.
+create or replace function public.quotes_daily() returns int
+language plpgsql security definer set search_path = public, extensions as $$
+declare
+  rows_q text := '';
+  rows_f text := '';
+  n int := 0;
+  r record;
+  c jsonb := public._mail_conf();
+begin
+  update public.quotes set status = 'expired' where status in ('sent', 'viewed') and valid_until < public._today();
+  for r in select * from public.quotes
+    where status in ('sent', 'viewed') and sent_at < now() - interval '7 days' and (reminded_at is null or reminded_at < now() - interval '7 days')
+    order by sent_at loop
+    n := n + 1;
+    rows_q := rows_q || '<li><b>' || r.number || '</b> &middot; ' || public._esc(coalesce(nullif(r.client ->> 'org', ''), r.client ->> 'name', ''))
+      || ' &middot; ' || public._esc(r.title) || ' &middot; ' || public._eur((r.totals ->> 'total')::numeric)
+      || ' &middot; envoyé le ' || to_char(r.sent_at at time zone 'Europe/Paris', 'DD/MM')
+      || case when r.view_count > 0 then ', ouvert ' || r.view_count || ' fois' else ', jamais ouvert' end || '</li>';
+    update public.quotes set reminded_at = now() where id = r.id;
+  end loop;
+  for r in select i.*, q.client, q.title from public.invoices i join public.quotes q on q.id = i.quote_id
+    where i.kind <> 'avoir' and i.cancelled_at is null and i.paid_at is null and i.due < public._today()
+      and (i.reminded_at is null or i.reminded_at < now() - interval '7 days')
+    order by i.due loop
+    n := n + 1;
+    rows_f := rows_f || '<li><b>' || r.number || '</b> &middot; ' || public._esc(coalesce(nullif(r.client ->> 'org', ''), r.client ->> 'name', ''))
+      || ' &middot; ' || public._eur(r.total) || ' &middot; échue le ' || to_char(r.due, 'DD/MM') || '</li>';
+    update public.invoices set reminded_at = now() where id = r.id;
+  end loop;
+  if n > 0 then
+    perform public._send_mails('quote_reminders', null,
+      jsonb_build_array(jsonb_build_object('email', coalesce(nullif(c ->> 'team_inbox', ''), (select email from public.org_settings where id = 1)), 'name', 'BORDZZ')),
+      'À relancer : ' || n || case when n > 1 then ' documents' else ' document' end, 'Devis et factures', 'À relancer',
+      case when rows_q <> '' then public._p('<b>Devis sans réponse depuis plus de 7 jours&nbsp;:</b>') || '<ul style="margin:0 0 14px;padding-left:18px;">' || rows_q || '</ul>' else '' end
+        || case when rows_f <> '' then public._p('<b>Factures en retard de paiement&nbsp;:</b>') || '<ul style="margin:0 0 14px;padding-left:18px;">' || rows_f || '</ul>' else '' end,
+      'Ouvrir les devis', 'https://bordzz.fr/espace/?devis', 'BORDZZ &middot; espace équipe<br>Rappel automatique, une fois par semaine au plus pour chaque document.');
+  end if;
+  return n;
+end $$;
+
+revoke execute on function public._today(), public._eur(numeric), public._clean_lines(jsonb), public._next_number(text), public._org_public(),
+  public._quote_content(public.quotes), public._notify_quote(text, uuid, uuid), public._quote_refresh(uuid),
+  public._quote_accept(uuid, text, int[], text), public._quote_public_view(public.quotes), public.quotes_daily()
+  from public, anon, authenticated;
+revoke execute on function public.quote_save(jsonb), public.quote_send(uuid), public.quote_mark_sent(uuid), public.quote_duplicate(uuid),
+  public.quote_mark_accepted(uuid, text), public.quote_set_status(uuid, text), public.invoice_create(uuid, text, boolean),
+  public.invoice_send(uuid), public.invoice_set_paid(uuid, boolean, text, date), public.invoice_cancel(uuid, text),
+  public._quote_totals(jsonb, numeric, text, numeric, numeric)
+  from public, anon;
+grant execute on function public.quote_save(jsonb), public.quote_send(uuid), public.quote_mark_sent(uuid), public.quote_duplicate(uuid),
+  public.quote_mark_accepted(uuid, text), public.quote_set_status(uuid, text), public.invoice_create(uuid, text, boolean),
+  public.invoice_send(uuid), public.invoice_set_paid(uuid, boolean, text, date), public.invoice_cancel(uuid, text),
+  public._quote_totals(jsonb, numeric, text, numeric, numeric)
+  to authenticated;
+-- Le lien secret du client : lire, accepter, refuser (sans compte)
+revoke execute on function public.quote_public(text, boolean), public.quote_accept(text, text, jsonb), public.quote_refuse(text, text) from public;
+grant execute on function public.quote_public(text, boolean), public.quote_accept(text, text, jsonb), public.quote_refuse(text, text)
+  to anon, authenticated;
+
+do $$
+begin
+  perform cron.schedule('bordzz-devis', '0 7 * * *', $job$select public.quotes_daily()$job$);
+exception when others then
+  raise notice 'Rappel quotidien des devis non programmé (%) : l''écran Devis montre quand même ce qu''il faut relancer.', sqlerrm;
+end $$;
 
 -- --------------------------------------------------------------------------
 -- Statistiques du site : la page « Statistiques » de l'espace équipe lit les

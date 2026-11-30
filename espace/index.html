@@ -14,9 +14,9 @@
   <meta name="theme-color" content="#0a0a0a">
   <link rel="icon" href="../assets/logo/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="../assets/fonts/martian-mono.css">
-  <link rel="stylesheet" href="espace.css?v=15">
+  <link rel="stylesheet" href="espace.css?v=16">
   <script src="../js/config.js?v=2026-11-30" defer></script>
-  <script src="espace.js?v=23" defer></script>
+  <script src="espace.js?v=24" defer></script>
 </head>
 <body>
   <p class="toast" data-toast role="alert" hidden></p>
@@ -83,7 +83,7 @@
     <header class="top top--hub">
       <a class="top__logo" href="../" aria-label="BORDZZ"><span class="top__mark" aria-hidden="true"></span></a>
       <div class="top__title"><p class="top__client" data-hub-kicker>Espace client</p><h1 id="hub-title">Projets</h1></div>
-      <div class="me"><a class="link" href="?portfolio" data-pf-link hidden>Portfolio du site</a> <a class="link" href="?stats" data-stats-link hidden>Statistiques</a> <span data-me-email></span> <button class="link" type="button" data-logout>Se déconnecter</button></div>
+      <div class="me"><a class="link" href="?devis" data-dv-link hidden>Devis</a> <a class="link" href="?portfolio" data-pf-link hidden>Portfolio du site</a> <a class="link" href="?stats" data-stats-link hidden>Statistiques</a> <span data-me-email></span> <button class="link" type="button" data-logout>Se déconnecter</button></div>
     </header>
     <div class="hub__body">
       <ol class="projects" data-projects></ol>
@@ -111,7 +111,7 @@
     <header class="top top--hub">
       <a class="top__logo" href="../" aria-label="BORDZZ"><span class="top__mark" aria-hidden="true"></span></a>
       <div class="top__title"><p class="top__client">Espace équipe</p><h1 id="pf-title">Portfolio du site</h1></div>
-      <div class="me"><a class="link" href="./">← Projets clients</a> <a class="link" href="?stats">Statistiques</a> <a class="link" href="../#projets" target="_blank" rel="noopener">Voir le site ↗</a> <button class="link" type="button" data-logout data-live-only>Se déconnecter</button></div>
+      <div class="me"><a class="link" href="./">← Projets clients</a> <a class="link" href="?devis">Devis</a> <a class="link" href="?stats">Statistiques</a> <a class="link" href="../#projets" target="_blank" rel="noopener">Voir le site ↗</a> <button class="link" type="button" data-logout data-live-only>Se déconnecter</button></div>
     </header>
     <div class="hub__body">
       <div class="pf__bar">
@@ -132,7 +132,7 @@
     <header class="top top--hub">
       <a class="top__logo" href="../" aria-label="BORDZZ"><span class="top__mark" aria-hidden="true"></span></a>
       <div class="top__title"><p class="top__client">Espace équipe</p><h1 id="st-title">Statistiques du site</h1></div>
-      <div class="me"><a class="link" href="./">← Projets clients</a> <a class="link" href="?portfolio">Portfolio</a> <a class="link" href="https://bordzz.goatcounter.com" target="_blank" rel="noopener">GoatCounter ↗</a> <button class="link" type="button" data-logout data-live-only>Se déconnecter</button></div>
+      <div class="me"><a class="link" href="./">← Projets clients</a> <a class="link" href="?devis">Devis</a> <a class="link" href="?portfolio">Portfolio</a> <a class="link" href="https://bordzz.goatcounter.com" target="_blank" rel="noopener">GoatCounter ↗</a> <button class="link" type="button" data-logout data-live-only>Se déconnecter</button></div>
     </header>
     <div class="hub__body">
       <div class="st__bar">
@@ -162,6 +162,29 @@
         <ol class="st__bars" data-st-contacts></ol>
       </section>
       <p class="pf__note">Chiffres de GoatCounter, sans cookies&nbsp;: une même personne n'est comptée qu'une fois par page ou par action sur la période. La part regardée et les clics de contact sont mesurés depuis le 30&nbsp;novembre&nbsp;2026. Vos propres visites ne sont pas comptées si vous avez ouvert bordzz.fr/#toggle-goatcounter sur votre appareil.</p>
+    </div>
+  </section>
+
+  <!-- ==================== Devis et factures (équipe) ==================== -->
+  <section class="hub dv" data-screen="devis" hidden aria-labelledby="dv-title">
+    <header class="top top--hub">
+      <a class="top__logo" href="../" aria-label="BORDZZ"><span class="top__mark" aria-hidden="true"></span></a>
+      <div class="top__title"><p class="top__client">Espace équipe</p><h1 id="dv-title">Devis et factures</h1></div>
+      <div class="me"><a class="link" href="./">← Projets clients</a> <a class="link" href="?portfolio">Portfolio</a> <a class="link" href="?stats">Statistiques</a> <button class="link" type="button" data-logout data-live-only>Se déconnecter</button></div>
+    </header>
+    <div class="hub__body dv__body">
+      <nav class="dv__tabs" aria-label="Rubriques">
+        <button class="chip" type="button" data-dv-tab="quotes" aria-pressed="true">Devis</button>
+        <button class="chip" type="button" data-dv-tab="clients" aria-pressed="false">Clients</button>
+        <button class="chip" type="button" data-dv-tab="catalog" aria-pressed="false">Catalogue</button>
+        <button class="chip" type="button" data-dv-tab="settings" aria-pressed="false">Réglages</button>
+        <p class="dv__state" data-dv-state>Chargement…</p>
+      </nav>
+      <div data-dv-pane="quotes"></div>
+      <div data-dv-pane="edit" hidden></div>
+      <div data-dv-pane="clients" hidden></div>
+      <div data-dv-pane="catalog" hidden></div>
+      <div data-dv-pane="settings" hidden></div>
     </div>
   </section>
 
@@ -375,6 +398,20 @@
       <div class="confirm__actions">
         <button class="btn btn--ghost" value="cancel" data-pfe-cancel>Annuler</button>
         <button class="btn btn--rec" value="ok" data-pfe-ok>Enregistrer</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Devis : une question avant une action (nom, date, raison…) -->
+  <dialog class="confirm confirm--wide dva" data-dv-ask aria-labelledby="dva-title">
+    <form method="dialog" novalidate>
+      <h2 id="dva-title" data-dva-title>—</h2>
+      <p data-dva-text>—</p>
+      <div class="dva__fields" data-dva-fields></div>
+      <small class="confirm__err" data-dva-err role="alert"></small>
+      <div class="confirm__actions">
+        <button class="btn btn--ghost" value="cancel" data-dva-cancel>Annuler</button>
+        <button class="btn btn--rec" value="ok" data-dva-ok>Confirmer</button>
       </div>
     </form>
   </dialog>
