@@ -2851,7 +2851,11 @@
   }
   // « 1 200,50 », « 1200.5 », « 2*450 » → nombre ; vide → null ; illisible → NaN
   const dvNum = (s) => {
-    let t = String(s === null || s === undefined ? '' : s).replace(/[\s\u00a0\u202f€]/g, '');
+    let t = String(s === null || s === undefined ? '' : s).replace(/[\s\u00a0\u202f€%]/g, '');
+    // Les unités tapées par habitude ne gênent pas : « 50 % », « 7 h », « 120 jours », « 300 €/mois », « 4 personnes »
+    t = t.replace(/(\/|par)?(heures?|h|jours?|j|mois|ans?|personnes?|pers|euros?|eur|ht|ttc)$/i, '');
+    const hm = /^(\d+)h(\d{1,2})$/i.exec(t);
+    if (hm) return Number(hm[1]) + Number(hm[2]) / 60;
     // « 1.200 » ou « 12.500,50 » : des points pour les milliers, comme on l'écrit souvent en France
     if (/^-?[1-9]\d{0,2}(\.\d{3})+(,\d+)?$/.test(t)) t = t.replace(/\./g, '');
     t = t.replace(/,/g, '.').replace(/[x×]/g, '*');
@@ -2998,6 +3002,15 @@
       breakeven: sell > 0 && total > 0 ? total / 12 / (sell * hd) : null,
       weekly: hd * 5 * (n(m.billable_pct) / 100),
     };
+  }
+
+  // Tarifs : un nombre illisible compterait pour 0 ; on le signale
+  function prWarn(m) {
+    const values = [...(m.fixed || []).map((r) => r.amount), ...(m.gear || []).flatMap((r) => [r.price, r.years]),
+      m.people, m.pay_month, m.pay_months, m.social_pct, m.days_year, m.hours_day, m.billable_pct, m.margin_pct, m.frais_markup, m.sell_override];
+    const n = values.filter((x) => Number.isNaN(dvNum(x))).length;
+    if (!n) return null;
+    return hx('p', { class: 'prc__warn', text: `${plural(n, 'nombre illisible', 'nombres illisibles')} (en rouge) : ${n > 1 ? 'ils comptent' : 'il compte'} pour 0. Écrivez juste le nombre, par exemple 1200 ou 1 200,50.` });
   }
 
   function dvLive(sb) {
@@ -4263,7 +4276,9 @@
       const touched = () => { dirtyP = true; saveBtn.disabled = false; drawRes(); };
       const num = (obj, k, attrs = {}) => {
         const e = hx('input', { type: 'text', inputmode: 'decimal', autocomplete: 'off', value: obj[k] ?? '', ...attrs });
-        e.addEventListener('input', () => { obj[k] = e.value; touched(); });
+        const mark = () => e.classList.toggle('is-bad', Number.isNaN(dvNum(e.value)));
+        mark();
+        e.addEventListener('input', () => { obj[k] = e.value; mark(); touched(); });
         e.addEventListener('blur', () => { const v = dvNum(e.value); if (dvIsCalc(e.value) && v !== null && !Number.isNaN(v)) { e.value = dvNumTxt(dvR2(v)); obj[k] = e.value; touched(); } });
         return e;
       };
@@ -4340,7 +4355,7 @@
             field('Arrondir les prix conseillés', roundSel),
             field('Taux de vente choisi', num(m, 'sell_override', { placeholder: 'le taux conseillé' }), '(€/h, facultatif)'))));
 
-      const sim = { days: '6' };
+      const sim = { days: '', touched: false };
       function drawRes() {
         const c = prCompute(m);
         const nn = (x) => numOr(x, 0);
@@ -4354,29 +4369,39 @@
         put(subs.pay, `${fr0(nn(m.people))} personne${nn(m.people) > 1 ? 's' : ''} × ${eur0(nn(m.pay_month))} × ${fr0(nn(m.pay_months))} mois`,
           nn(m.social_pct) ? ` + ${dvPct(nn(m.social_pct))} de charges sociales` : '', ' = ', hx('b', { text: eur0(c.pay) }), ' par an');
         put(subs.hours, `${fr0(nn(m.people))} personne${nn(m.people) > 1 ? 's' : ''} × ${fr0(nn(m.days_year))} jours × ${dvHours(c.hd)} × ${dvPct(nn(m.billable_pct))} vendus = `,
-          hx('b', { text: `${Math.round(c.hours).toLocaleString('fr-FR')} h` }), ` par an (≈ ${dvHours(c.weekly)} vendues par personne et par semaine)`);
+          hx('b', { text: `${Math.round(c.hours).toLocaleString('fr-FR')} h` }), ` par an : ≈ ${dvHours(c.weekly)} par personne et par semaine, soit ≈ ${fr0(Math.round(c.hours / 12 / c.hd))} jours de ${dvHours(c.hd)} vendus chaque mois par toute l'équipe`);
         const share = (x) => (c.total ? `${(x / c.total) * 100}%` : '0%');
         const bar = hx('div', { class: 'prc__bar' },
           ...[['fixed', c.fixed], ['gear', c.gear], ['pay', c.pay]].map(([k, v]) => { const s = hx('span', { class: `is-${k}` }); s.style.width = share(v); return s; }));
-        const simIn = hx('input', { type: 'text', inputmode: 'decimal', value: sim.days, 'aria-label': 'Jours vendus par mois' });
-        const simOut = hx('p', { class: 'prc__simout' });
+        const planDays = c.hours > 0 && c.hd > 0 ? c.hours / 12 / c.hd : 0;
+        if (!sim.touched) sim.days = planDays ? String(Math.round(planDays)) : '';
+        const simIn = hx('input', { type: 'text', inputmode: 'decimal', value: sim.days, 'aria-label': 'Jours de travail vendus par mois, pour toute l\'équipe' });
+        const simOut = hx('div', { class: 'prc__simout' });
         const drawSim = () => {
           const d = numOr(sim.days, 0);
-          const ca = d * c.sell * c.hd;
+          const day = c.sell * c.hd;
+          const ca = d * day;
           const left = ca - c.total / 12;
-          put(simOut, 'Chiffre d\'affaires ', hx('b', { text: eur0(ca) }), ' − tout ce qu\'il faut couvrir ', hx('b', { text: eur0(c.total / 12) }), ' = ',
-            hx('b', { class: left < 0 ? 'is-neg' : 'is-pos', text: eur0(left) }), ' par mois', c.pay ? ' (rémunération déjà payée)' : '');
+          const hourCost = d > 0 ? c.total / (d * c.hd * 12) : null;
+          put(simOut,
+            hx('p', {}, 'Chiffre d\'affaires ', hx('b', { text: eur0(ca) }), ` (${fr0(d)} × ${eur0(day)})`, ' − à couvrir ', hx('b', { text: eur0(c.total / 12) }), ' = ',
+              hx('b', { class: left < 0 ? 'is-neg' : 'is-pos', text: `${left > 0 ? '+' : ''}${eur0(left)}` }), ' par mois', c.pay ? ', rémunération déjà payée.' : '.'),
+            hourCost !== null ? hx('p', {}, 'À ce rythme, une heure vous coûte ', hx('b', { class: hourCost > c.sell ? 'is-neg' : 'is-pos', text: eur(hourCost) }),
+              hourCost > c.sell
+                ? ` : plus que votre taux de ${eur0(c.sell)}/h. Il faut vendre plus de jours, ou monter le taux à ${eur0(Math.ceil(hourCost))}/h au moins.`
+                : ` : votre taux de ${eur0(c.sell)}/h couvre tout.`) : null);
         };
-        simIn.addEventListener('input', () => { sim.days = simIn.value; drawSim(); });
+        simIn.addEventListener('input', () => { sim.days = simIn.value; sim.touched = true; drawSim(); });
         drawSim();
         const big = (l, v, s, cls = '') => hx('div', { class: `prc__big ${cls}` }, hx('span', { text: l }), hx('b', { text: v }), s ? hx('small', { text: s }) : null);
         put(res, 
+          prWarn(m),
           c.hours > 0 && c.total > 0 ? null : hx('p', { class: 'dve__p', text: 'Remplissez au moins les charges ou la rémunération, et le temps vendu : le calcul se fait en direct.' }),
           big('Une heure vous coûte', `${eur(c.cost)}`, c.hours > 0 ? `${eur0(c.total)} à couvrir ÷ ${Math.round(c.hours).toLocaleString('fr-FR')} h vendues. En dessous, vous perdez de l'argent.` : 'coût de revient : en dessous, vous perdez de l\'argent'),
           big('Taux horaire conseillé', `${eur0(c.advised)}/h`, `coût + ${dvPct(numOr(m.margin_pct, 0))} de marge`, 'is-main'),
           numOr(m.sell_override, 0) > 0 ? big('Taux choisi pour les devis', `${eur0(c.sell)}/h`, c.sell < c.cost ? 'attention : sous le coût de revient' : '', c.sell < c.cost ? 'is-bad' : '') : null,
           hx('div', { class: 'prc__pair' },
-            big('Journée', eur0(c.sell * c.hd), `${dvHours(c.hd)} vendues`),
+            big('Journée', eur0(c.sell * c.hd), `une personne, ${dvHours(c.hd)}`),
             big('Demi-journée', eur0((c.sell * c.hd) / 2))),
           hx('p', { class: 'prc__h', text: 'À couvrir sur un an' }),
           hx('dl', { class: 'dvp__dl' },
@@ -4385,10 +4410,16 @@
             hx('dt', { text: 'Rémunération' }), hx('dd', {}, hx('b', { text: eur0(c.pay) })),
             hx('dt', { class: 'prc__tot', text: 'Total' }), hx('dd', { class: 'prc__tot' }, hx('b', { text: eur0(c.total) }), hx('small', { text: `${eur0(c.total / 12)} par mois` })),
             hx('dt', { text: 'Chiffre d\'affaires à viser' }), hx('dd', {}, hx('b', { text: eur0(c.target) }), hx('small', { text: `${eur0(c.target / 12)} par mois` })),
-            hx('dt', { text: 'Point mort' }), hx('dd', {}, hx('b', { text: c.breakeven !== null ? `${(Math.ceil(c.breakeven * 2) / 2).toLocaleString('fr-FR')} jours vendus par mois` : '—' }))),
+            hx('dt', { text: 'Avec votre plan' }), hx('dd', {}, hx('b', { text: eur0(c.hours * c.sell) }),
+              hx('small', { text: `${Math.round(c.hours).toLocaleString('fr-FR')} h vendues × ${eur0(c.sell)}/h, soit ${c.hours * c.sell - c.total >= 0 ? '+' : ''}${eur0(c.hours * c.sell - c.total)} par rapport à ce qu'il faut couvrir` })),
+            hx('dt', { text: 'Point mort' }), hx('dd', {}, hx('b', { text: c.breakeven !== null ? `${(Math.ceil(c.breakeven * 2) / 2).toLocaleString('fr-FR')} jours de travail par mois` : '—' }),
+              c.breakeven !== null ? hx('small', { text: `pour toute l'équipe${nn(m.people) > 1 ? ` (≈ ${(Math.ceil((c.breakeven / nn(m.people)) * 2) / 2).toLocaleString('fr-FR')} par personne)` : ''}, à ${eur0(c.sell * c.hd)} la journée` }) : null)),
           bar,
           hx('p', { class: 'prc__legend' }, hx('span', { class: 'is-fixed' }, 'charges fixes'), hx('span', { class: 'is-gear' }, 'matériel'), hx('span', { class: 'is-pay' }, 'rémunération')),
-          hx('div', { class: 'prc__sim' }, hx('label', {}, 'Si vous vendez ', simIn, ' jours par mois :'), simOut));
+          hx('div', { class: 'prc__sim' },
+            hx('label', {}, 'Si l\'équipe vend ', simIn, ' jours de travail par mois :'),
+            hx('p', { class: 'prc__simhint', text: `Un jour = une personne pendant ${dvHours(c.hd)} : un tournage à deux compte 2 jours. Votre plan (bloc 4) : ≈ ${fr0(Math.round(planDays))} jours par mois.` }),
+            simOut));
       }
       drawRes();
       saveBtn.addEventListener('click', async () => {

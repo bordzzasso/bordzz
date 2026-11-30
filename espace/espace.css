@@ -1016,6 +1016,8 @@ a.link { color: inherit; }
 .prc__row { display: grid; grid-template-columns: minmax(0, 1fr) 7em auto 8.5em 7.5em 28px; gap: 8px; align-items: center; }
 .prc__row--gear { grid-template-columns: minmax(0, 1fr) 7em auto 4em auto 7.5em 28px; }
 .prc__eq { font-size: 11px; text-align: right; white-space: nowrap; opacity: 0.6; font-variant-numeric: tabular-nums; }
+.prc input.is-bad { border-color: var(--rec) !important; color: var(--rec); }
+.prc__warn { margin: 0 0 14px; padding: 10px 12px; border-left: 3px solid var(--rec); background: rgba(255, 59, 31, 0.08); font-size: 12px; line-height: 1.5; color: var(--rec); }
 .prc__h { margin: 4px 0 8px; font-size: 10px; letter-spacing: 0.08em; text-transform: uppercase; opacity: 0.6; }
 .dvp__dl .prc__tot { padding-top: 6px; border-top: 1px solid var(--line-2); }
 dt.prc__tot { opacity: 1; font-weight: 700; }
@@ -1044,6 +1046,8 @@ dt.prc__tot { opacity: 1; font-weight: 700; }
 .prc__sim label { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .prc__sim input { width: 4em; padding: 6px 8px; border: 1px solid var(--line-2); background: var(--bg); text-align: right; font-size: 13px; }
 .prc__simout { margin: 8px 0 0; line-height: 1.6; }
+.prc__simout p { margin: 0 0 6px; }
+.prc__simhint { margin: 6px 0 0; font-size: 11px; line-height: 1.5; opacity: 0.6; }
 .prc__simout b { font-variant-numeric: tabular-nums; }
 .prc__simout .is-neg { color: var(--rec); }
 .prc__simout .is-pos { color: var(--ok); }
