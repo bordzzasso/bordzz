@@ -4,7 +4,8 @@
 //
 // Publie le portfolio du site depuis l'espace équipe, sans toucher au code :
 // elle écrit sur GitHub (data/portfolio.json, la liste des projets dans
-// index.html, les vidéos et les images), en un seul enregistrement (commit).
+// index.html et dans sa version anglaise en.html, les vidéos et les images),
+// en un seul enregistrement (commit).
 // GitHub Pages remet le site à jour une minute plus tard.
 //
 // À coller dans Supabase → Edge Functions → Deploy a new function → Via Editor,
@@ -33,10 +34,17 @@ export const REPO = 'bordzz';
 export const BRANCH = 'main';
 export const JSON_PATH = 'data/portfolio.json';
 export const HTML_PATH = 'index.html';
+// Version anglaise (bordzz.fr/en) : même liste, quelques mots traduits. Si le fichier n'existe pas, on l'ignore.
+export const HTML_EN_PATH = 'en.html';
 export const BUCKET = 'portfolio-inbox';
 const PUBLISHABLE_KEY = 'sb_publishable_UoXdh83BVdcrNAyElKsNZg_bumTt2WS';
 
 export const CATEGORIES = { aftermovie: 'Aftermovie', clip: 'Clip', festival: 'Festival', concert: 'Concert', sport: 'Sport' };
+// Les mots de la liste selon la langue de la page
+export const WORDS = {
+  fr: { play: 'Lecture', cats: CATEGORIES },
+  en: { play: 'Play', cats: { ...CATEGORIES, clip: 'Music video' } },
+};
 const MB = 1048576;
 export const LIMITS = { video: 25 * MB, preview: 4 * MB, image: 3 * MB };
 const VIDEO_DIR = 'assets/video/projects/';
@@ -95,8 +103,9 @@ export function looksLike(kind, bytes) {
 
 /* ------------------------------------------------- rendu de la liste HTML */
 
-// Reproduit exactement le balisage de index.html (une carte par projet)
-export function renderProjects(projects) {
+// Reproduit exactement le balisage de index.html (une carte par projet) ; lang 'en' pour en.html
+export function renderProjects(projects, lang = 'fr') {
+  const w = WORDS[lang] || WORDS.fr;
   return projects.map((p, i) => {
     const v0 = p.videos[0];
     const media = p.preview
@@ -109,11 +118,11 @@ export function renderProjects(projects) {
         + '          </ol>\n';
     }
     return `        <li class="project" data-category="${esc(p.category)}" data-reveal>\n`
-      + `          <a class="project__link" href="${esc(v0.src)}" data-cursor="Lecture">\n`
+      + `          <a class="project__link" href="${esc(v0.src)}" data-cursor="${w.play}">\n`
       + `            <span class="project__n">${String(i + 1).padStart(3, '0')}</span>\n`
       + `            <span class="project__media">${media}</span>\n`
       + `            <span class="project__title" data-split>${esc(p.title)}</span>\n`
-      + `            <span class="project__cat">${esc(CATEGORIES[p.category])}</span>\n`
+      + `            <span class="project__cat">${esc(w.cats[p.category])}</span>\n`
       + `            <span class="project__year">${esc(p.year)}</span>\n`
       + '          </a>\n'
       + reel
@@ -121,11 +130,11 @@ export function renderProjects(projects) {
   }).join('');
 }
 
-export function injectProjects(html, projects) {
+export function injectProjects(html, projects, lang = 'fr') {
   const a = html.indexOf(START);
   const b = html.indexOf(END);
-  if (a < 0 || b < a) throw new Oops(500, 'Repères du portfolio introuvables dans index.html.');
-  return `${html.slice(0, a + START.length)}\n${renderProjects(projects)}        ${html.slice(b)}`;
+  if (a < 0 || b < a) throw new Oops(500, `Repères du portfolio introuvables dans ${lang === 'en' ? HTML_EN_PATH : HTML_PATH}.`);
+  return `${html.slice(0, a + START.length)}\n${renderProjects(projects, lang)}        ${html.slice(b)}`;
 }
 
 export function portfolioJson(projects) {
@@ -326,12 +335,17 @@ export async function run(body, deps) {
     const summary = summarize(cur.projects, projects);
     if (summary === 'aucun changement') return { ok: true, commit: null, message: 'Rien à publier.' };
     const html = (await gh.read(HTML_PATH, head.commit)).text;
+    // La version anglaise suit (si elle existe et porte les repères ; sinon la publication se fait quand même)
+    const htmlEn = await gh.read(HTML_EN_PATH, head.commit).then((f) => f.text, () => null);
     const entries = [
       ...[...writes].map(([path, sha]) => ({ path, mode: '100644', type: 'blob', sha })),
       ...removed.map((path) => ({ path, mode: '100644', type: 'blob', sha: null })),
       { path: JSON_PATH, mode: '100644', type: 'blob', content: portfolioJson(projects) },
       { path: HTML_PATH, mode: '100644', type: 'blob', content: injectProjects(html, projects) },
     ];
+    if (htmlEn && htmlEn.includes(START) && htmlEn.includes(END)) {
+      entries.push({ path: HTML_EN_PATH, mode: '100644', type: 'blob', content: injectProjects(htmlEn, projects, 'en') });
+    }
     const who = deps.who || {};
     const message = `Portfolio : ${summary}${who.name ? ` (par ${who.name})` : ''}`;
     const author = { name: `${who.name || 'Équipe'} · espace BORDZZ`, email: who.email || 'bordzz.asso@gmail.com', date: new Date().toISOString() };

@@ -246,6 +246,19 @@ html:not(.js) .intro, .intro-seen .intro { display: none; }
 .hd__nav a[aria-current]::after { transform: scaleX(1); transform-origin: left; }
 .hd__nav a[aria-current] i { opacity: 1; color: var(--rec); }
 
+/* Langue : FR / EN (la version anglaise est en.html) */
+.hd__nav { margin-left: auto; }
+.hd__lang { display: flex; align-items: center; }
+.hd__lang a {
+  padding: 6px 0;
+  text-decoration: none;
+  opacity: 0.5;
+  transition: opacity 0.3s;
+}
+.hd__lang a + a::before { content: "/"; margin: 0 7px; opacity: 0.6; }
+.hd__lang a:hover, .hd__lang a:focus-visible, .hd__lang a[aria-current] { opacity: 1; }
+.hd__lang a[aria-current] > span[aria-hidden] { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 4px; }
+
 .hd__burger {
   display: none;
   align-items: center; gap: 10px;
@@ -1403,6 +1416,8 @@ html:not(.has-cursor) .cursor { display: none; }
 @media (max-width: 860px) {
   :root { --hd-h: 56px; }
   .hd__nav { display: none; }
+  .hd__lang { margin-left: auto; }
+  .hd { gap: 22px; }
   .hd__burger { display: inline-flex; }
 }
 @media (min-width: 861px) {

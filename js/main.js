@@ -18,6 +18,9 @@
   const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
   const lerp = (a, b, t) => a + (b - a) * t;
   const pad = (n, l = 2) => String(n).padStart(l, '0');
+  // Langue de la page : index.html (fr) ou en.html (en, fabriquée par tools/build-en.mjs)
+  const EN = root.lang === 'en';
+  const tr = (fr, en) => (EN ? en : fr);
 
   const FPS = 25;
   const toTC = (frames) => {
@@ -193,7 +196,7 @@
     hero.classList.toggle('is-paused', p);
     syncVideo();
     if (toggle) {
-      $('[data-toggle-label]', toggle).textContent = p ? 'Lecture' : 'Pause';
+      $('[data-toggle-label]', toggle).textContent = p ? tr('Lecture', 'Play') : 'Pause';
       $('[data-toggle-icon]', toggle).textContent = p ? '▶' : '❚❚';
     }
     if (recLabel) recLabel.textContent = p ? 'PAUSE' : 'REC';
@@ -285,7 +288,7 @@
     menu.classList.toggle('is-open', open);
     root.classList.toggle('menu-open', open);
     burger.setAttribute('aria-expanded', String(open));
-    $('[data-menu-label]', burger).textContent = open ? 'Fermer' : 'Menu';
+    $('[data-menu-label]', burger).textContent = open ? tr('Fermer', 'Close') : 'Menu';
   }
   if (burger) burger.addEventListener('click', () => setMenu(!menu.classList.contains('is-open')));
   if (menu) $$('a', menu).forEach((a) => a.addEventListener('click', () => setMenu(false)));
@@ -569,7 +572,7 @@
     if (!emb) {
       const card = document.createElement('span');
       card.className = 'testcard testcard--big';
-      card.innerHTML = '<b>No signal</b><small>Vidéo bientôt en ligne</small>';
+      card.innerHTML = `<b>No signal</b><small>${tr('Vidéo bientôt en ligne', 'Video coming soon')}</small>`;
       pScreen.appendChild(card);
     } else if (emb.type === 'iframe') {
       const f = document.createElement('iframe');
@@ -707,9 +710,9 @@
         track({ name: 'share', title: watchLabel() });
         try {
           await navigator.clipboard.writeText(url);
-          pShare.textContent = 'Lien copié ✓';
+          pShare.textContent = tr('Lien copié ✓', 'Link copied ✓');
         } catch (e) {
-          window.prompt('Lien vers ce moment :', url);
+          window.prompt(tr('Lien vers ce moment :', 'Link to this moment:'), url);
         }
         setTimeout(() => { pShare.textContent = pShare.dataset.label; }, 1800);
       });
@@ -738,6 +741,14 @@
     window.dispatchEvent(new CustomEvent('bz:track', { detail: { name: 'contact', what } }));
   });
 
+  /* FR ⇄ EN : on reste sur la même partie de la page */
+  $$('.hd__lang a:not([aria-current])').forEach((a) => {
+    a.addEventListener('click', () => {
+      const here = $('.hd__nav a[aria-current]');
+      if (here && here.hash) a.hash = here.hash;
+    });
+  });
+
   /* ------------------------------------------------------------------
      Copier l'adresse mail
      ------------------------------------------------------------------ */
@@ -746,7 +757,7 @@
     btn.addEventListener('click', async () => {
       try {
         await navigator.clipboard.writeText(btn.dataset.copy);
-        btn.textContent = 'Copié ✓';
+        btn.textContent = tr('Copié ✓', 'Copied ✓');
         setTimeout(() => { btn.textContent = btn.dataset.label; }, 1800);
       } catch (e) {
         window.location.href = `mailto:${btn.dataset.copy}`;

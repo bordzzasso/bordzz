@@ -12,17 +12,33 @@
   <meta name="description" content="BORDZZ est une association de production vidéo fondée par Mathys, Alan, Alex et Maël : aftermovies, clips, festivals, concerts et sport. Tout est prétexte à la Bordzz.">
   <meta name="theme-color" content="#121212">
 
-  <!-- Partage réseaux : remplacer par l'URL absolue du site une fois en ligne (ex. https://bordzz.fr/assets/img/og.jpg) -->
+  <!-- Aperçu quand on partage le lien (WhatsApp, Instagram, iMessage, LinkedIn…) : les adresses doivent être absolues -->
   <meta property="og:type" content="website">
+  <meta property="og:site_name" content="BORDZZ">
+  <meta property="og:locale" content="fr_FR">
+  <meta property="og:locale:alternate" content="en_GB">
+  <meta property="og:url" content="https://bordzz.fr/">
   <meta property="og:title" content="BORDZZ — Association de production vidéo">
   <meta property="og:description" content="Une association, pas une agence. Aftermovies, clips, festivals, concerts, sport. Tout est prétexte à la Bordzz.">
-  <meta property="og:image" content="assets/img/og.jpg">
+  <meta property="og:image" content="https://bordzz.fr/assets/img/og.jpg">
+  <meta property="og:image:type" content="image/jpeg">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="629">
+  <meta property="og:image:alt" content="Logo BORDZZ [PRODUCTION] sur papier gris : Filmmaking // Events clip, based in France">
   <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="BORDZZ — Association de production vidéo">
+  <meta name="twitter:description" content="Une association, pas une agence. Aftermovies, clips, festivals, concerts, sport. Tout est prétexte à la Bordzz.">
+  <meta name="twitter:image" content="https://bordzz.fr/assets/img/og.jpg">
 
   <link rel="canonical" href="https://bordzz.fr/">
+  <!-- Version anglaise : en.html (bordzz.fr/en), fabriquée à partir de cette page par tools/build-en.mjs -->
+  <link rel="alternate" hreflang="fr" href="https://bordzz.fr/">
+  <link rel="alternate" hreflang="en" href="https://bordzz.fr/en">
+  <link rel="alternate" hreflang="x-default" href="https://bordzz.fr/">
   <link rel="icon" href="assets/logo/favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <link rel="stylesheet" href="assets/fonts/martian-mono.css">
-  <link rel="stylesheet" href="css/style.css?v=2026-11-30">
+  <link rel="stylesheet" href="css/style.css?v=2026-11-30b">
 
   <script>
     // Intro (compte à rebours) : une seule fois par session, jamais si l'utilisateur limite les animations,
@@ -33,7 +49,7 @@
     if (/^#p=/.test(location.hash)) document.documentElement.classList.add('intro-seen');
   </script>
   <script src="js/config.js?v=2026-11-30" defer></script>
-  <script src="js/main.js?v=2026-11-30b" defer></script>
+  <script src="js/main.js?v=2026-11-30c" defer></script>
   <script src="js/stats.js?v=2026-11-30c" defer></script>
 </head>
 <body>
@@ -88,6 +104,10 @@
       <a href="#equipe" data-hover-scramble><i>02</i><span data-scramble>Équipe</span></a>
       <a href="#projets" data-hover-scramble><i>03</i><span data-scramble>Projets</span></a>
       <a href="#contact" data-hover-scramble><i>04</i><span data-scramble>Contact</span></a>
+    </nav>
+    <nav class="hd__lang" aria-label="Langue">
+      <a href="./" hreflang="fr" lang="fr" aria-current="true"><span class="sr-only">Français</span><span aria-hidden="true">FR</span></a>
+      <a href="en" hreflang="en" lang="en"><span class="sr-only">English</span><span aria-hidden="true">EN</span></a>
     </nav>
     <button class="hd__burger" type="button" aria-expanded="false" aria-controls="menu">
       <span data-menu-label>Menu</span><i aria-hidden="true"></i>
