@@ -11,7 +11,10 @@
 --   - le code du projet n'est jamais lisible, il est seulement vérifié ;
 --   - envoyer un tour de retours ou valider une version passe par des
 --     fonctions du serveur qui vérifient le code, le nombre de tours et
---     limitent les essais : impossible de contourner depuis le navigateur.
+--     limitent les essais : impossible de contourner depuis le navigateur ;
+--   - l'équipe doit valider un code de son appli d'authentification (double
+--     authentification, TOTP) : sans ce code, un compte de l'équipe n'a aucun
+--     droit, même avec l'accès à sa boîte mail ou son mot de passe.
 --
 -- Les mails (nouvelle version, retours reçus, validation, accusés de
 -- réception) partent de la base par Resend : voir la partie « Mails » en bas.
@@ -123,9 +126,31 @@ language sql stable as $$
   select lower(coalesce(auth.jwt() ->> 'email', ''))
 $$;
 
+-- Réglages de sécurité (à modifier ici si besoin, puis relancer ce fichier).
+--   team_mfa : true = l'équipe doit valider le code de son appli d'authentification.
+--   En cas de souci (téléphone perdu…), on peut supprimer le facteur de la personne
+--   dans Supabase → Authentication → Users ; elle en recréera un à la connexion suivante.
+create or replace function public._security_conf() returns jsonb
+language sql immutable as $$
+  select jsonb_build_object('team_mfa', true)
+$$;
+
 create or replace function public.is_team() returns boolean
 language sql stable security definer set search_path = public as $$
   select exists (select 1 from public.team where email = public.me())
+    and (not coalesce((public._security_conf() ->> 'team_mfa')::boolean, true)
+         or coalesce(auth.jwt() ->> 'aal', 'aal1') = 'aal2')
+$$;
+
+-- Pour l'écran de connexion : fait-on partie de l'équipe, et le code de l'appli est-il encore à valider ?
+create or replace function public.team_status() returns jsonb
+language sql stable security definer set search_path = public as $$
+  select jsonb_build_object(
+    'team', exists (select 1 from public.team where email = public.me()),
+    'name', (select name from public.team where email = public.me()),
+    'mfa_required', coalesce((public._security_conf() ->> 'team_mfa')::boolean, true),
+    'aal', coalesce(auth.jwt() ->> 'aal', 'aal1')
+  )
 $$;
 
 create or replace function public.is_member(p uuid) returns boolean
@@ -144,12 +169,20 @@ $$;
 
 create or replace function public.latest_version(p uuid) returns int
 language sql stable security definer set search_path = public as $$
-  select coalesce(max(n), 0) from public.versions where project_id = p
+  select case when public.is_team() or public.is_member(p)
+    then (select coalesce(max(n), 0) from public.versions where project_id = p) end
 $$;
 
 create or replace function public.rounds_used(p uuid) returns int
 language sql stable security definer set search_path = public as $$
-  select count(*)::int from public.rounds where project_id = p and cancelled_at is null
+  select case when public.is_team() or public.is_member(p)
+    then (select count(*)::int from public.rounds where project_id = p and cancelled_at is null) end
+$$;
+
+-- Nombre de brouillons de la personne connectée sur un projet (limite anti-spam)
+create or replace function public.my_draft_count(p uuid) returns int
+language sql stable security definer set search_path = public as $$
+  select count(*)::int from public.comments where project_id = p and author_email = public.me() and state = 'draft'
 $$;
 
 -- Le client peut-il encore commenter la version en cours ?
@@ -266,6 +299,7 @@ create policy comments_client_insert on public.comments for insert to authentica
   role = 'client' and state = 'draft' and round_n is null and resolved = false
   and version_n = public.latest_version(project_id)
   and public.client_can_comment(project_id)
+  and public.my_draft_count(project_id) < 300
 );
 drop policy if exists comments_team_insert on public.comments;
 create policy comments_team_insert on public.comments for insert to authenticated with check (
@@ -489,8 +523,11 @@ grant execute on function public.send_round(uuid, text), public.approve_version(
   public.create_project(text, text, int, text, jsonb), public.set_project_code(uuid, text),
   public.add_version(uuid, text, text), public.cancel_round(uuid, int), public.cancel_approval(uuid),
   public.set_delivery(uuid, text),
-  public.is_team(), public.is_member(uuid), public.client_can_comment(uuid), public.rounds_used(uuid), public.latest_version(uuid)
+  public.is_team(), public.is_member(uuid), public.client_can_comment(uuid), public.rounds_used(uuid), public.latest_version(uuid),
+  public.team_status(), public.my_draft_count(uuid)
   to authenticated;
+revoke execute on function public._security_conf() from public, anon, authenticated;
+revoke execute on function public.team_status(), public.my_draft_count(uuid) from public, anon;
 
 -- --------------------------------------------------------------------------
 -- Mails : prévenir le client et l'équipe (envoyés par Resend)
@@ -1071,6 +1108,7 @@ create or replace function public.ping(p_source text default 'web') returns time
 language sql security definer set search_path = public as $$
   insert into public.heartbeat (id, at, source) values (1, now(), left(coalesce(p_source, ''), 40))
   on conflict (id) do update set at = now(), source = excluded.source
+    where public.heartbeat.at < now() - interval '10 minutes'
   returning at
 $$;
 revoke execute on function public.ping(text) from public;

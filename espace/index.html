@@ -2,6 +2,10 @@
 <html lang="fr">
 <head>
   <meta charset="utf-8">
+  <!-- Sécurité : la page ne peut charger que ce qui est listé ici (politique CSP). Un script
+       écrit dans la page n'est accepté que par son empreinte (sha256) : si on le modifie,
+       recalculer l'empreinte, sinon le navigateur le bloquera. -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.2/dist/umd/supabase.js https://cdn.jsdelivr.net/npm/hls.js@1.7.4/dist/hls.min.js https://cdn.jsdelivr.net/npm/tus-js-client@4.3.1/dist/tus.min.js; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://vz-b56349e0-1c6.b-cdn.net https://raw.githubusercontent.com; media-src 'self' blob: https://vz-b56349e0-1c6.b-cdn.net https://raw.githubusercontent.com; font-src 'self'; connect-src 'self' https://ganvxtfuahzgnhnnxzxe.supabase.co wss://ganvxtfuahzgnhnnxzxe.supabase.co https://ganvxtfuahzgnhnnxzxe.storage.supabase.co https://vz-b56349e0-1c6.b-cdn.net https://video.bunnycdn.com; worker-src 'self' blob:; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; manifest-src 'self'; upgrade-insecure-requests">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Espace client — BORDZZ</title>
   <!-- Page privée : chaque client y accède avec son email, jamais indexée -->
@@ -9,12 +13,10 @@
   <meta name="referrer" content="strict-origin-when-cross-origin">
   <meta name="theme-color" content="#0a0a0a">
   <link rel="icon" href="../assets/logo/favicon.svg" type="image/svg+xml">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Martian+Mono:wdth,wght@75..112.5,100..800&display=swap">
-  <link rel="stylesheet" href="espace.css?v=14">
+  <link rel="stylesheet" href="../assets/fonts/martian-mono.css">
+  <link rel="stylesheet" href="espace.css?v=15">
   <script src="../js/config.js?v=2026-11-30" defer></script>
-  <script src="espace.js?v=20" defer></script>
+  <script src="espace.js?v=23" defer></script>
 </head>
 <body>
   <p class="toast" data-toast role="alert" hidden></p>
@@ -48,6 +50,31 @@
       </form>
       <p class="gate__note" data-gate-note>Pas de mot de passe à retenir&nbsp;: on vous envoie un lien à chaque connexion. Utilisez l'email que vous avez donné à BORDZZ.</p>
       <a class="gate__team" href="?equipe" data-gate-team>Équipe BORDZZ&nbsp;→</a>
+    </div>
+  </section>
+
+  <!-- ==================== Double authentification (équipe) ==================== -->
+  <section class="gate" data-screen="mfa" hidden aria-labelledby="mfa-title">
+    <span class="crop crop--tl"></span><span class="crop crop--tr"></span><span class="crop crop--bl"></span><span class="crop crop--br"></span>
+    <div class="gate__box">
+      <a class="gate__logo" href="../" aria-label="BORDZZ"><span class="top__mark" aria-hidden="true"></span></a>
+      <h1 id="mfa-title">Code de sécurité</h1>
+      <p class="gate__lead" data-mfa-lead>Pour protéger les projets de vos clients, l'équipe confirme chaque connexion avec un code à 6 chiffres.</p>
+
+      <div class="mfa__enroll" data-mfa-enroll hidden>
+        <p class="gate__sent">Première fois&nbsp;: scannez ce QR code avec une appli d'authentification (Google Authenticator, Microsoft Authenticator, 1Password, l'app Mots de passe de l'iPhone…), puis entrez le code qu'elle affiche.</p>
+        <img class="mfa__qr" data-mfa-qr alt="QR code à scanner avec votre appli d'authentification">
+        <p class="mfa__secret">Sans appareil photo&nbsp;? Ajoutez cette clé à la main dans l'appli&nbsp;: <code data-mfa-secret></code></p>
+      </div>
+
+      <form class="gate__form" data-mfa-form>
+        <label class="field"><span>Code à 6 chiffres de votre appli</span>
+          <input type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}" data-mfa-code required>
+        </label>
+        <button class="btn btn--rec" type="submit" data-mfa-submit>Valider</button>
+        <button class="link" type="button" data-logout>Se déconnecter</button>
+      </form>
+      <p class="gate__note">Téléphone perdu ou appli supprimée&nbsp;? Demandez à un autre membre de l'équipe de retirer votre ancien code dans Supabase&nbsp;: vous en créerez un nouveau à la connexion suivante.</p>
     </div>
   </section>
 

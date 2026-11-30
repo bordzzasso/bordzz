@@ -16,9 +16,12 @@
   const code = window.BZ_CONFIG && window.BZ_CONFIG.stats && window.BZ_CONFIG.stats.goatcounter;
   if (!code) return;
 
+  // Version figée du compteur + empreinte d'intégrité : le navigateur refuse un fichier modifié
   const s = document.createElement('script');
   s.async = true;
-  s.src = 'https://gc.zgo.at/count.js';
+  s.integrity = 'sha384-nRw6qfbWyJha9LhsOtSb2YJDyZdKvvCFh0fJYlkquSFjUxp9FVNugbfy8q1jdxI+';
+  s.crossOrigin = 'anonymous';
+  s.src = 'https://gc.zgo.at/count.v4.js';
   s.dataset.goatcounter = `https://${code}.goatcounter.com/count`;
   document.head.appendChild(s);
 

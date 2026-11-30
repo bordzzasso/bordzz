@@ -18,12 +18,30 @@
 (() => {
   'use strict';
 
+  // Jamais dans le cadre d'un autre site : sinon une page piégée pourrait faire cliquer
+  // un client ou l'équipe à son insu (« détournement de clic »)
+  if (window.top !== window.self) {
+    const msg = document.createElement('p');
+    msg.textContent = 'Pour votre sécurité, ouvrez l\'espace directement sur bordzz.fr/espace/.';
+    msg.style.cssText = 'padding:24px;font:14px/1.5 monospace;color:#dcdcd8';
+    document.body.replaceChildren(msg);
+    return;
+  }
+
   const C = window.BZ_CONFIG || {};
   const E = C.espace || {};
   const MAIL = C.email || 'bordzz.asso@gmail.com';
+  // Scripts externes : version figée + empreinte d'intégrité (le navigateur refuse un fichier modifié).
+  // Pour changer de version : nouvelle adresse, nouvelle empreinte (openssl dgst -sha384 -binary | openssl base64 -A),
+  // et mettre à jour la politique de sécurité (CSP) dans espace/index.html.
   const SUPABASE_JS = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.2/dist/umd/supabase.js';
   const HLS_JS = 'https://cdn.jsdelivr.net/npm/hls.js@1.7.4/dist/hls.min.js';
   const TUS_JS = 'https://cdn.jsdelivr.net/npm/tus-js-client@4.3.1/dist/tus.min.js';
+  const SRI = {
+    [SUPABASE_JS]: 'sha384-A97u3Qnt9GZHURO9YJZRe7VQgGUeFzcv6I1oIGnUTxQrCxnpQMwR0/G8F2zt9abZ',
+    [HLS_JS]: 'sha384-p9vgU/7IYJWd3I4STrtqxqR/2cAQlhIX7D/HrTnIMEjjcUox165b7se7sxmm3zDg',
+    [TUS_JS]: 'sha384-UlHjK3F7TCQCEUpnoa1ohMbP2oaWB3Aypv4gMo511vaZ86uUZ0Zv7UzZ0J1zRUT1',
+  };
 
   const $ = (s, c = document) => c.querySelector(s);
   const $$ = (s, c = document) => Array.from(c.querySelectorAll(s));
@@ -49,6 +67,7 @@
   const loadScript = (src) => new Promise((resolve, reject) => {
     if ($(`script[src="${src}"]`)) { resolve(); return; }
     const s = document.createElement('script');
+    if (SRI[src]) { s.integrity = SRI[src]; s.crossOrigin = 'anonymous'; }
     s.src = src;
     s.onload = () => resolve();
     s.onerror = () => reject(new Error('Chargement impossible. Vérifiez votre connexion.'));
@@ -2468,15 +2487,17 @@
             { name: 'Google', count: Math.round(total * 0.17) }, { name: 'linktr.ee', count: Math.round(total * 0.06) }, { name: 'facebook.com', count: 4 },
           ] },
           sizes: { more: false, stats: [
-            { name: 'Phone', count: Math.round(total * 0.61) }, { name: 'Larger phone', count: Math.round(total * 0.09) },
-            { name: 'Desktop', count: Math.round(total * 0.18) }, { name: 'Desktop HD', count: Math.round(total * 0.08) }, { name: 'Tablet', count: Math.round(total * 0.04) },
+            { id: 'phone', name: '', count: Math.round(total * 0.66) }, { id: 'tablet', name: '', count: Math.round(total * 0.07) },
+            { id: 'desktop', name: '', count: Math.round(total * 0.19) }, { id: 'desktophd', name: '', count: Math.round(total * 0.08) }, { id: 'unknown', name: '', count: 0 },
           ] },
         };
       },
     };
   }
 
-  const ST_SIZES = { phone: 'Téléphone', 'larger phone': 'Grand téléphone', tablet: 'Tablette', desktop: 'Ordinateur', 'desktop hd': 'Grand écran', unknown: 'Inconnu', '(unknown)': 'Inconnu' };
+  // GoatCounter range les écrans par largeur, dans le champ « id » : phone (600 px ou moins),
+  // tablet (jusqu'à 1000 px), desktop (jusqu'à 1920 px), desktophd (au-delà), unknown
+  const ST_SIZES = { phone: 'Téléphone', tablet: 'Tablette ou grand téléphone', desktop: 'Ordinateur', desktophd: 'Grand écran', unknown: 'Inconnu' };
   const stNum = (n) => Number(n || 0).toLocaleString('fr-FR');
   const stPct = (a, b) => (b ? `${Math.round((a / b) * 100)} %` : '—');
 
@@ -2657,7 +2678,9 @@
       // Sources, écrans, contacts
       const refs = ((d.refs && d.refs.stats) || []).map((r) => ({ name: r.name ? r.name.replace(/^www\./, '') : 'Direct ou inconnu', count: r.count || 0 }));
       bars('[data-st-refs]', refs, 'Pas encore de données.');
-      const sizes = ((d.sizes && d.sizes.stats) || []).map((r) => ({ name: ST_SIZES[String(r.name || 'unknown').toLowerCase()] || r.name, count: r.count || 0 }));
+      const sizes = ((d.sizes && d.sizes.stats) || [])
+        .map((r) => { const key = String(r.id || r.name || 'unknown').toLowerCase(); return { name: ST_SIZES[key] || r.name || r.id, count: r.count || 0 }; })
+        .filter((r) => r.count > 0);
       bars('[data-st-sizes]', sizes, 'Pas encore de données.');
       bars('[data-st-contacts]', [
         { name: 'Clic sur l\'adresse mail', count: contacts.mail },
@@ -2674,17 +2697,97 @@
      ====================================================================== */
   async function whoami(sb, session) {
     const email = String(session.user.email || '').toLowerCase();
-    const me = { email, name: email.split('@')[0], role: 'client' };
+    const me = { email, name: email.split('@')[0], role: 'client', needsMfa: false };
+    // La base dit si l'on fait partie de l'équipe, et si le code de l'appli d'authentification reste à valider
+    const { data: st, error } = await sb.rpc('team_status');
+    if (!error && st) {
+      if (st.team) {
+        me.role = 'team';
+        if (st.name) me.name = st.name;
+        me.needsMfa = !!st.mfa_required && st.aal !== 'aal2';
+      }
+      return me;
+    }
+    // Base pas encore à jour : ancienne vérification
     const { data } = await sb.from('team').select('email,name');
     const row = (data || []).find((t) => t.email === email);
     if (row) { me.role = 'team'; me.name = row.name; }
     return me;
   }
 
+  /* ======================================================================
+     DOUBLE AUTHENTIFICATION DE L'ÉQUIPE (code à 6 chiffres d'une appli)
+     Sans ce code, la base refuse tout droit d'équipe : un mot de passe ou
+     une boîte mail volés ne suffisent pas.
+     ====================================================================== */
+  async function startMfa(sb) {
+    show('mfa');
+    const form = $('[data-mfa-form]');
+    const input = $('[data-mfa-code]');
+    const submit = $('[data-mfa-submit]');
+    let factorId = null;
+    const fail = (e) => { toast(fr(e)); submit.disabled = false; };
+    try {
+      const { data: list, error } = await sb.auth.mfa.listFactors();
+      if (error) throw error;
+      const verified = (list.totp || []).find((f) => f.status === 'verified');
+      if (verified) {
+        factorId = verified.id;
+        $('[data-mfa-lead]').textContent = 'Entrez le code à 6 chiffres affiché par votre appli d\'authentification.';
+      } else {
+        // Première fois : on efface les essais d'inscription inachevés, puis on crée le code
+        for (const f of (list.all || []).filter((x) => x.factor_type === 'totp' && x.status !== 'verified')) {
+          try { await sb.auth.mfa.unenroll({ factorId: f.id }); } catch (e) { /* rien */ }
+        }
+        const { data: en, error: e2 } = await sb.auth.mfa.enroll({ factorType: 'totp', friendlyName: `BORDZZ ${new Date().toISOString().slice(0, 16)}` });
+        if (e2) throw e2;
+        factorId = en.id;
+        const qr = String(en.totp.qr_code || '');
+        $('[data-mfa-qr]').src = qr.startsWith('<svg') ? `data:image/svg+xml;utf-8,${encodeURIComponent(qr)}` : qr;
+        $('[data-mfa-secret]').textContent = String(en.totp.secret || '').replace(/(.{4})/g, '$1 ').trim();
+        $('[data-mfa-enroll]').hidden = false;
+        $('[data-mfa-lead]').textContent = 'Pour protéger les projets de vos clients, l\'équipe confirme chaque connexion avec un code à 6 chiffres.';
+      }
+    } catch (e) {
+      const m = String((e && e.message) || e);
+      toast(/disabled|not enabled/i.test(m)
+        ? 'La double authentification est désactivée dans Supabase (Authentication → Multi-Factor → TOTP).'
+        : fr(e));
+      return;
+    }
+    input.focus();
+    form.addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      const code = input.value.replace(/\D/g, '');
+      if (code.length !== 6) { toast('Le code fait 6 chiffres.'); return; }
+      submit.disabled = true;
+      try {
+        const { error } = await sb.auth.mfa.challengeAndVerify({ factorId, code });
+        if (error) throw error;
+        location.reload();
+      } catch (e) {
+        const m = String((e && e.message) || e);
+        input.select();
+        fail(/invalid|code/i.test(m) ? 'Code incorrect ou expiré : réessayez avec le code affiché maintenant.' : e);
+      }
+    });
+  }
+
   async function boot() {
     // Essai du portfolio sur l'ordinateur, sans compte ni envoi
     if (params.has('portfolio') && params.has('mock') && /^(127\.0\.0\.1|localhost)$/.test(location.hostname)) {
       startPortfolio(pfMock());
+      return;
+    }
+    if (params.has('mfa') && params.has('mock') && /^(127\.0\.0\.1|localhost)$/.test(location.hostname)) {
+      const enrolled = params.get('mfa') === 'deja';
+      window.__mfa = { verified: false, unenrolled: 0 };
+      startMfa({ auth: { mfa: {
+        async listFactors() { return { data: { totp: enrolled ? [{ id: 'f1', status: 'verified' }] : [], all: enrolled ? [] : [{ id: 'old', factor_type: 'totp', status: 'unverified' }] }, error: null }; },
+        async unenroll() { window.__mfa.unenrolled += 1; return { error: null }; },
+        async enroll() { return { data: { id: 'f2', totp: { qr_code: 'data:image/svg+xml;utf-8,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 10 10%22><rect width=%224%22 height=%224%22/></svg>', secret: 'JBSWY3DPEHPK3PXPJBSWY3DP' } }, error: null }; },
+        async challengeAndVerify({ code }) { if (code === '123456') { window.__mfa.verified = true; return { error: null }; } return { error: { message: 'Invalid TOTP code entered' } }; },
+      } } });
       return;
     }
     if (params.has('stats') && params.has('mock') && /^(127\.0\.0\.1|localhost)$/.test(location.hostname)) {
@@ -2719,6 +2822,7 @@
       location.href = './';
     }));
     const me = await whoami(sb, session);
+    if (me.needsMfa) { startMfa(sb); return; }
     if (PID) startReview(liveAdapter(sb, PID, me));
     else if (params.has('portfolio') && me.role === 'team') startPortfolio(pfLive(sb));
     else if (params.has('stats') && me.role === 'team') startStats(stLive(sb));

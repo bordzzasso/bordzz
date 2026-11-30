@@ -2,6 +2,11 @@
 <html lang="fr">
 <head>
   <meta charset="utf-8">
+  <!-- Sécurité : la page ne peut charger que ce qui est listé ici (politique CSP). Un script
+       écrit dans la page n'est accepté que par son empreinte (sha256) : si on le modifie,
+       recalculer l'empreinte, sinon le navigateur le bloquera. -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-GXh3hfOLXszRZGye4EOQr9sLzD8dqd49LYhPsUhC8ro=' https://gc.zgo.at/count.v4.js; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://bordzz.goatcounter.com; media-src 'self'; font-src 'self'; connect-src 'self' https://bordzz.goatcounter.com; frame-src https://www.youtube-nocookie.com https://player.vimeo.com; worker-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; manifest-src 'self'; upgrade-insecure-requests">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>BORDZZ — Association de production vidéo · Aftermovies, clips, festivals, concerts, sport</title>
   <meta name="description" content="BORDZZ est une association de production vidéo fondée par Mathys, Alan, Alex et Maël : aftermovies, clips, festivals, concerts et sport. Tout est prétexte à la Bordzz.">
@@ -16,9 +21,7 @@
 
   <link rel="canonical" href="https://bordzz.fr/">
   <link rel="icon" href="assets/logo/favicon.svg" type="image/svg+xml">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Martian+Mono:wdth,wght@75..112.5,100..800&display=swap">
+  <link rel="stylesheet" href="assets/fonts/martian-mono.css">
   <link rel="stylesheet" href="css/style.css?v=2026-11-30">
 
   <script>
@@ -31,7 +34,7 @@
   </script>
   <script src="js/config.js?v=2026-11-30" defer></script>
   <script src="js/main.js?v=2026-11-30b" defer></script>
-  <script src="js/stats.js?v=2026-11-30b" defer></script>
+  <script src="js/stats.js?v=2026-11-30c" defer></script>
 </head>
 <body>
   <a class="skip" href="#main">Aller au contenu</a>

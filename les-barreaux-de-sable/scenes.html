@@ -2,15 +2,18 @@
 <html lang="fr">
 <head>
   <meta charset="utf-8">
+  <!-- Sécurité : la page ne peut charger que ce qui est listé ici (politique CSP). Un script
+       écrit dans la page n'est accepté que par son empreinte (sha256) : si on le modifie,
+       recalculer l'empreinte, sinon le navigateur le bloquera. -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-/x7W7R75k8Roq0WaVRQX9blP4OufE5xbAdzklGxsgpw='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self'; font-src 'self'; connect-src 'self'; frame-src https://open.spotify.com; worker-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; manifest-src 'self'; upgrade-insecure-requests">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Trois scènes à la loupe — Les Barreaux de Sable</title>
   <!-- Page privée : accessible uniquement par lien direct (depuis le dépouillement), jamais indexée -->
   <meta name="robots" content="noindex, nofollow, noarchive, nosnippet">
   <meta name="theme-color" content="#0d0a08">
   <link rel="icon" href="../assets/logo/favicon.svg" type="image/svg+xml">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,100..900&family=Instrument+Sans:wdth,wght@75..100,400..700&family=Instrument+Serif:ital@0;1&display=swap">
+  <link rel="stylesheet" href="../assets/fonts/barreaux.css">
   <link rel="stylesheet" href="treatment.css?v=22">
   <link rel="stylesheet" href="depouillement.css?v=3">
   <link rel="stylesheet" href="scenes.css?v=1">

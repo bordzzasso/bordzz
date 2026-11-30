@@ -44,11 +44,19 @@ const IMG_DIR = 'assets/img/projects/';
 const START = '<!-- portfolio:start -->';
 const END = '<!-- portfolio:end -->';
 
-const CORS = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
-  'Access-Control-Allow-Methods': 'POST, OPTIONS',
-};
+// Seuls bordzz.fr (et l'essai sur l'ordinateur) peuvent appeler la fonction depuis un navigateur
+const ORIGINS = ['https://bordzz.fr', 'https://www.bordzz.fr', 'http://127.0.0.1:8778', 'http://localhost:8778'];
+export function corsFor(origin) {
+  return {
+    'Access-Control-Allow-Origin': ORIGINS.includes(origin) ? origin : ORIGINS[0],
+    'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+    'Access-Control-Allow-Methods': 'POST, OPTIONS',
+    'Access-Control-Max-Age': '600',
+    Vary: 'Origin',
+    'X-Content-Type-Options': 'nosniff',
+    'Cache-Control': 'no-store',
+  };
+}
 
 export class Oops extends Error {
   constructor(status, message) { super(message); this.status = status; }
@@ -336,11 +344,16 @@ export async function run(body, deps) {
 
 /* --------------------------------------------------------- point d'entrée */
 
-const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { ...CORS, 'Content-Type': 'application/json; charset=utf-8' } });
-
 export async function handle(req) {
-  if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS });
+  const cors = corsFor(req.headers.get('Origin') || '');
+  const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { ...cors, 'Content-Type': 'application/json; charset=utf-8' } });
+  if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
   if (req.method !== 'POST') return json({ error: 'Méthode non autorisée.' }, 405);
+  // Un appel venant d'un autre site est refusé (un navigateur envoie toujours son origine)
+  const origin = req.headers.get('Origin');
+  if (origin && !ORIGINS.includes(origin)) return json({ error: 'Origine non autorisée.' }, 403);
+  // Pas de corps démesuré (la liste du portfolio tient en quelques dizaines de Ko)
+  if (Number(req.headers.get('Content-Length') || 0) > 512 * 1024) return json({ error: 'Demande trop volumineuse.' }, 413);
   try {
     const auth = req.headers.get('Authorization') || '';
     if (!/^Bearer\s+\S+/.test(auth)) throw new Oops(401, 'Connectez-vous d\'abord.');
@@ -352,8 +365,9 @@ export async function handle(req) {
       global: { headers: { Authorization: auth } },
       auth: { persistSession: false, autoRefreshToken: false },
     });
+    // is_team() exige aussi la double authentification (code de l'appli) : un jeton sans ce code est refusé
     const team = await sb.rpc('is_team');
-    if (team.error || team.data !== true) throw new Oops(403, 'Réservé à l\'équipe BORDZZ.');
+    if (team.error || team.data !== true) throw new Oops(403, 'Réservé à l\'équipe BORDZZ (avec le code de votre appli d\'authentification).');
     const { data: u } = await sb.auth.getUser(auth.replace(/^Bearer\s+/, ''));
     const email = String(u?.user?.email || '').toLowerCase();
     const { data: row } = await sb.from('team').select('name').eq('email', email).maybeSingle();
