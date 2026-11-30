@@ -1095,3 +1095,32 @@ dt.prc__tot { opacity: 1; font-weight: 700; }
   .prc__row--gear { grid-template-columns: minmax(0, 1fr) auto 3.5em auto 28px; }
   .prc__row--gear input:first-child { grid-column: 1 / -1; }
 }
+
+/* Devis : remise par ligne, « offert », notes, matériel à louer, numérotation */
+.dvl__disc { display: inline-flex; align-items: center; gap: 6px; }
+.dvl__disc input { width: 4.2em; padding: 5px 6px; border: 1px solid var(--line-2); border-radius: 0; background: var(--bg); text-align: right; font-size: 12px; }
+.dvl__disc input:focus { outline: none; border-color: var(--paper-3); }
+.dvl__gift { padding: 5px 9px; border: 1px dashed var(--line-2); background: none; color: var(--paper-3); font-size: 11px; cursor: pointer; }
+.dvl__gift:hover:not(:disabled) { border-color: var(--ok); color: var(--ok); }
+.dvl__gift.is-on { border-style: solid; border-color: var(--ok); color: var(--ok); }
+.dvl.is-gift .dvl__tot { color: var(--ok); }
+.dvn { background: var(--bg); }
+.dvn__text { width: 100%; padding: 8px 9px; border: 1px dashed var(--line-2); border-radius: 0; background: transparent; font-size: 12px; font-style: italic; line-height: 1.45; resize: none; overflow: hidden; }
+.dvn__text:focus { outline: none; border-color: var(--paper-3); }
+.dve__sum .is-gift td { color: var(--ok); }
+.dvr { display: grid; grid-template-columns: minmax(0, 1fr) 11em 7em auto 28px auto; gap: 8px 12px; align-items: end; padding: 10px 12px; background: var(--bg); }
+.dvr.is-dirty { box-shadow: inset 3px 0 0 var(--rec); }
+.dvr.is-off > :not(.dvr__on):not(.dvl__tool):not(.btn) { opacity: 0.5; }
+.dvr .dvl__f input { text-align: left; }
+.dvr .dvl__pu input { text-align: right; }
+.dvr__on { display: inline-flex; align-items: center; gap: 6px; padding-bottom: 8px; font-size: 11px; }
+.dvr__on input { accent-color: var(--rec); }
+.dvr .btn { padding: 8px 10px; }
+.dvnum { display: flex; align-items: center; gap: 8px; text-transform: none; letter-spacing: 0; }
+.dvnum__pre { font-size: 13px; opacity: 0.6; white-space: nowrap; }
+.dvnum input { width: 5em !important; text-align: right; }
+@media (max-width: 760px) {
+  .dvr { grid-template-columns: 1fr 1fr; }
+  .dvr .dvl__label { grid-column: 1 / -1; }
+}
+.dvl__unit input { text-align: left !important; }

@@ -1064,6 +1064,8 @@ create table if not exists public.org_settings (
   terms text not null default '' check (length(terms) <= 6000),
   updated_at timestamptz not null default now()
 );
+-- Préfixe des numéros de devis (D-2026-001, DEV-2026-001…)
+alter table public.org_settings add column if not exists quote_prefix text not null default 'D' check (quote_prefix ~ '^[A-Z]{1,6}$');
 insert into public.org_settings (id, terms) values (1,
   'La commande est ferme à la signature du « Bon pour accord » et au versement de l''acompte indiqué. '
   || 'Le solde est dû à la livraison des fichiers finaux, au plus tard à l''échéance de la facture. '
@@ -1123,6 +1125,10 @@ select * from (values
   ('Frais de déplacement', 'Aller-retour depuis Bordeaux', 'km', false, 100)
 ) as v(label, description, unit, optional, sort)
 where not exists (select 1 from public.catalog_items);
+-- L'unité est libre (jour, nuit, kit / jour, personne…)
+alter table public.catalog_items drop constraint if exists catalog_items_unit_check;
+alter table public.catalog_items drop constraint if exists catalog_items_unit_len;
+alter table public.catalog_items add constraint catalog_items_unit_len check (length(unit) between 1 and 30);
 -- Rubrique (Tournage, Post-production…) et temps de travail estimé par unité (interne, jamais montré au client)
 alter table public.catalog_items add column if not exists category text not null default '' check (length(category) <= 60);
 alter table public.catalog_items add column if not exists hours numeric(7, 2) check (hours is null or hours between 0 and 10000);
@@ -1178,6 +1184,12 @@ alter table public.quotes add column if not exists cost_rate numeric(10, 2) chec
 alter table public.quotes add column if not exists sell_rate numeric(10, 2) check (sell_rate is null or sell_rate between 0 and 10000);
 -- Les échanges : demandes de modification du client, relances de l'équipe
 alter table public.quotes add column if not exists messages jsonb not null default '[]'::jsonb check (jsonb_typeof(messages) = 'array');
+-- En haut du devis : la fin de l'événement, la formule (« 2 personnes sur site, 2 jours »), les livrables (un par ligne)
+alter table public.quotes add column if not exists event_end date;
+alter table public.quotes add column if not exists event_note text not null default '' check (length(event_note) <= 300);
+alter table public.quotes add column if not exists deliverables text not null default '' check (length(deliverables) <= 2000);
+-- En bas : le texte de l'encadré « Ce que nous offrons » (facultatif)
+alter table public.quotes add column if not exists gift_note text not null default '' check (length(gift_note) <= 600);
 
 -- Les factures (et les avoirs, qui annulent une facture)
 create table if not exists public.invoices (
@@ -1235,6 +1247,55 @@ create policy pricing_team_update on public.pricing for update to authenticated 
 grant select, insert, update, delete on public.quote_templates to authenticated;
 drop policy if exists templates_team on public.quote_templates;
 create policy templates_team on public.quote_templates for all to authenticated using (public.is_team()) with check (public.is_team());
+
+-- Le matériel à louer (tarif par jour) : pour composer un pack « caméra & optiques » dans un devis
+create table if not exists public.rental_items (
+  id uuid primary key default gen_random_uuid(),
+  label text not null check (length(label) between 1 and 200),
+  category text not null default '' check (length(category) <= 60),
+  day_rate numeric(10, 2) not null default 0 check (day_rate between 0 and 100000),
+  active boolean not null default true,
+  sort int not null default 0,
+  created_at timestamptz not null default now()
+);
+alter table public.rental_items enable row level security;
+revoke all on public.rental_items from anon, authenticated;
+grant select, insert, update, delete on public.rental_items to authenticated;
+drop policy if exists rental_team on public.rental_items;
+create policy rental_team on public.rental_items for all to authenticated using (public.is_team()) with check (public.is_team());
+
+-- Ce qui ne doit être fait qu'une fois (ajouter des exemples…), même si on relance ce fichier
+create table if not exists public.schema_flags (name text primary key, at timestamptz not null default now());
+alter table public.schema_flags enable row level security;
+revoke all on public.schema_flags from anon, authenticated;
+
+do $$
+begin
+  if exists (select 1 from public.schema_flags where name = 'rental_seed') then return; end if;
+  insert into public.rental_items (label, category, day_rate, sort)
+  select * from (values
+    ('Sony A7S III (boîtier, batteries, cartes)', 'Caméras', 75::numeric, 10),
+    ('Canon C50', 'Caméras', 80, 20),
+    ('Sony A7 IV', 'Caméras', 40, 30),
+    ('Sony FE 24-70 mm f/2.8 GM II', 'Optiques', 45, 40),
+    ('Canon 24-105 mm f/2.8', 'Optiques', 60, 50),
+    ('Tamron 70-180 mm f/2.8', 'Optiques', 30, 60),
+    ('Tamron 28-70 mm', 'Optiques', 20, 70),
+    ('Laowa 10 mm f/2.8', 'Optiques', 20, 80),
+    ('Moniteurs', 'Accessoires', 20, 90),
+    ('Batteries', 'Accessoires', 10, 100),
+    ('Lumière', 'Lumière et son', 5, 110),
+    ('Son', 'Lumière et son', 10, 120)
+  ) as v(label, category, day_rate, sort)
+  where not exists (select 1 from public.rental_items r where r.label = v.label);
+  insert into public.catalog_items (label, description, unit, optional, sort, category, hours)
+  select * from (values
+    ('Hébergement de l''équipe', 'Nuits sur place pour l''équipe', 'nuit', false, 108, 'Frais', null::numeric),
+    ('Préproduction et coordination', 'Repérages, plan de tournage, liste des moments clés avec l''organisation, coordination de l''équipe sur site', 'forfait', false, 3, 'Préparation', 6)
+  ) as v(label, description, unit, optional, sort, category, hours)
+  where not exists (select 1 from public.catalog_items c where c.label = v.label);
+  insert into public.schema_flags (name) values ('rental_seed');
+end $$;
 
 -- Une seule fois : les tarifs vides, le catalogue enrichi (rubriques, temps), et cinq modèles de départ.
 -- Les temps sont des points de départ, à ajuster à votre façon de travailler.
@@ -1392,6 +1453,7 @@ declare
   pr numeric;
   co numeric;
   hr numeric;
+  di numeric;
   opt boolean;
 begin
   if p is null or jsonb_typeof(p) <> 'array' then return '[]'::jsonb; end if;
@@ -1403,11 +1465,17 @@ begin
       res := res || jsonb_build_array(jsonb_build_object('kind', 'section', 'label', left(trim(l ->> 'label'), 200)));
       continue;
     end if;
+    -- Une note dans le tableau (« Hébergement et repas pris en charge par nos équipes ») : pas de montant
+    if (l ->> 'kind') = 'note' then
+      res := res || jsonb_build_array(jsonb_build_object('kind', 'note', 'label', left(trim(l ->> 'label'), 600)));
+      continue;
+    end if;
     begin
       q := coalesce(nullif(trim(l ->> 'qty'), '')::numeric, 1);
       pr := coalesce(nullif(trim(l ->> 'unit_price'), '')::numeric, 0);
       co := nullif(trim(l ->> 'unit_cost'), '')::numeric;
       hr := nullif(trim(l ->> 'hours'), '')::numeric;
+      di := coalesce(nullif(trim(l ->> 'discount'), '')::numeric, 0);
     exception when others then
       raise exception 'Nombre illisible sur la ligne « % ».', left(l ->> 'label', 60);
     end;
@@ -1416,12 +1484,14 @@ begin
       raise exception 'Prix invalide sur la ligne « % ».', left(l ->> 'label', 60);
     end if;
     if hr is not null and (hr < 0 or hr > 10000) then raise exception 'Temps invalide sur la ligne « % ».', left(l ->> 'label', 60); end if;
+    if di < 0 or di > 100 then raise exception 'Remise invalide sur la ligne « % » (entre 0 et 100 %%).', left(l ->> 'label', 60); end if;
     opt := coalesce(l ->> 'optional' = 'true', false);
     res := res || jsonb_build_array(jsonb_build_object(
       'label', left(trim(l ->> 'label'), 300),
       'description', left(coalesce(l ->> 'description', ''), 2000),
       'qty', round(q, 2),
-      'unit', case when l ->> 'unit' in ('forfait', 'jour', 'demi-journée', 'heure', 'km', 'pièce', 'vidéo') then l ->> 'unit' else 'forfait' end,
+      'unit', coalesce(nullif(left(trim(coalesce(l ->> 'unit', '')), 30), ''), 'forfait'),
+      'discount', round(di, 2),
       'unit_price', round(pr, 2),
       'unit_cost', round(co, 2),
       'hours', round(hr, 2),
@@ -1453,14 +1523,19 @@ declare
   total numeric;
   ctime numeric := 0;
   known boolean;
+  gline numeric;
+  gross numeric := 0;
 begin
   for l in select * from jsonb_array_elements(coalesce(p_lines, '[]'::jsonb)) loop
-    if (l ->> 'kind') = 'section' then continue; end if;
-    line := round((l ->> 'qty')::numeric * (l ->> 'unit_price')::numeric, 2);
+    if (l ->> 'kind') in ('section', 'note') then continue; end if;
+    -- Le prix de la ligne, puis sa remise (100 % = offert)
+    gline := round((l ->> 'qty')::numeric * (l ->> 'unit_price')::numeric, 2);
+    line := round(gline * (1 - coalesce((l ->> 'discount')::numeric, 0) / 100), 2);
     if (l ->> 'optional') = 'true' and (l ->> 'included') is distinct from 'true' then
       opt := opt + line;
       continue;
     end if;
+    gross := gross + gline;
     sub := sub + line;
     if l ->> 'unit_cost' is not null then
       direct := direct + round((l ->> 'qty')::numeric * (l ->> 'unit_cost')::numeric, 2);
@@ -1478,6 +1553,7 @@ begin
   if has_hours and p_cost_rate is not null then ctime := round(hrs * p_cost_rate, 2); end if;
   known := has_cost or (has_hours and p_cost_rate is not null);
   return jsonb_build_object(
+    'gross', gross, 'offered', gross - sub,
     'subtotal', sub, 'discount', disc, 'net', net, 'vat', vat, 'total', total,
     'deposit', round(total * coalesce(p_deposit, 0) / 100, 2),
     'options_left', opt,
@@ -1521,7 +1597,8 @@ language sql immutable as $$
 $$;
 create or replace function public._totals_public(t jsonb) returns jsonb
 language sql immutable as $$
-  select jsonb_build_object('subtotal', t -> 'subtotal', 'discount', t -> 'discount', 'net', t -> 'net', 'vat', t -> 'vat',
+  select jsonb_build_object('gross', t -> 'gross', 'offered', t -> 'offered',
+    'subtotal', t -> 'subtotal', 'discount', t -> 'discount', 'net', t -> 'net', 'vat', t -> 'vat',
     'total', t -> 'total', 'deposit', t -> 'deposit', 'options_left', t -> 'options_left')
 $$;
 
@@ -1531,7 +1608,8 @@ language sql immutable as $$
   select jsonb_build_object('c', q.client, 't', q.title, 'ed', q.event_date, 'ep', q.event_place, 'i', q.intro,
     'l', public._lines_public(q.lines),
     'd', q.discount_pct, 'dl', q.discount_label, 'dp', q.deposit_pct, 'v', q.vat_mode, 'vr', q.vat_rate,
-    'r', q.rounds_allowed, 'vu', q.valid_until, 'n', q.notes)
+    'r', q.rounds_allowed, 'vu', q.valid_until, 'n', q.notes,
+    'ee', q.event_end, 'en', q.event_note, 'lv', q.deliverables, 'g', q.gift_note)
 $$;
 
 -- Droits : tout est réservé à l'équipe
@@ -1546,7 +1624,7 @@ revoke all on public.org_settings, public.doc_counters, public.clients, public.c
 
 grant select on public.org_settings to authenticated;
 grant update (name, legal_form, address, siret, rna, ape, email, phone, website, vat_mode, vat_rate, vat_number, vat_mention,
-  iban, bic, deposit_pct, validity_days, payment_days, terms, updated_at) on public.org_settings to authenticated;
+  iban, bic, deposit_pct, validity_days, payment_days, terms, quote_prefix, updated_at) on public.org_settings to authenticated;
 drop policy if exists org_team_read on public.org_settings;
 create policy org_team_read on public.org_settings for select to authenticated using (public.is_team());
 drop policy if exists org_team_update on public.org_settings;
@@ -1616,6 +1694,10 @@ begin
     n.title := left(trim(coalesce(p ->> 'title', '')), 200);
     n.event_date := nullif(p ->> 'event_date', '')::date;
     n.event_place := left(trim(coalesce(p ->> 'event_place', '')), 200);
+    n.event_end := nullif(p ->> 'event_end', '')::date;
+    n.event_note := left(trim(coalesce(p ->> 'event_note', '')), 300);
+    n.deliverables := left(trim(coalesce(p ->> 'deliverables', '')), 2000);
+    n.gift_note := left(trim(coalesce(p ->> 'gift_note', '')), 600);
     n.intro := left(coalesce(p ->> 'intro', ''), 4000);
     n.notes := left(coalesce(p ->> 'notes', ''), 4000);
     n.internal_notes := left(coalesce(p ->> 'internal_notes', ''), 4000);
@@ -1636,6 +1718,9 @@ begin
     raise exception 'Remise, acompte et TVA : entre 0 et 100 %%.';
   end if;
   if n.rounds_allowed not between 0 and 20 then raise exception 'Tours de retours : entre 0 et 20.'; end if;
+  if n.event_end is not null and n.event_date is not null and n.event_end < n.event_date then
+    raise exception 'La fin de l''événement est avant son début.';
+  end if;
   if n.vat_mode not in ('franchise', 'assujetti') then raise exception 'Régime de TVA inconnu.'; end if;
   if coalesce(n.cost_rate, 0) not between 0 and 10000 or coalesce(n.sell_rate, 0) not between 0 and 10000 then
     raise exception 'Taux horaire invalide.';
@@ -1646,10 +1731,11 @@ begin
   if qid is null then
     insert into public.quotes (number, status, client_id, client, title, event_date, event_place, intro, lines, discount_pct, discount_label,
       deposit_pct, vat_mode, vat_rate, rounds_allowed, auto_project, valid_until, notes, internal_notes, totals, cost_rate, sell_rate,
-      public_token, created_by)
-    values (public._next_number('D'), 'draft', cid, n.client, n.title, n.event_date, n.event_place, n.intro, n.lines, n.discount_pct,
+      event_end, event_note, deliverables, gift_note, public_token, created_by)
+    values (public._next_number(coalesce(nullif(st.quote_prefix, ''), 'D')), 'draft', cid, n.client, n.title, n.event_date, n.event_place, n.intro, n.lines, n.discount_pct,
       n.discount_label, n.deposit_pct, n.vat_mode, n.vat_rate, n.rounds_allowed, n.auto_project, n.valid_until, n.notes, n.internal_notes,
-      n.totals, n.cost_rate, n.sell_rate, encode(extensions.gen_random_bytes(24), 'hex'), public.my_name(null))
+      n.totals, n.cost_rate, n.sell_rate, n.event_end, n.event_note, n.deliverables, n.gift_note,
+      encode(extensions.gen_random_bytes(24), 'hex'), public.my_name(null))
     returning id into qid;
     return qid;
   end if;
@@ -1661,6 +1747,7 @@ begin
     vat_mode = n.vat_mode, vat_rate = n.vat_rate, rounds_allowed = n.rounds_allowed, auto_project = n.auto_project,
     valid_until = n.valid_until, notes = n.notes, internal_notes = n.internal_notes, totals = n.totals,
     cost_rate = n.cost_rate, sell_rate = n.sell_rate,
+    event_end = n.event_end, event_note = n.event_note, deliverables = n.deliverables, gift_note = n.gift_note,
     revision = q.revision + case when q.status <> 'draft' and public._quote_content(q) is distinct from public._quote_content(n) then 1 else 0 end,
     -- Prolonger un devis expiré le remet en circulation
     status = case when q.status = 'expired' and n.valid_until >= public._today()
@@ -1842,12 +1929,12 @@ begin
     into v_lines from jsonb_array_elements(q.lines) with ordinality as x(l, o);
   insert into public.quotes (number, status, client_id, client, title, event_date, event_place, intro, lines, discount_pct, discount_label,
     deposit_pct, vat_mode, vat_rate, rounds_allowed, auto_project, valid_until, notes, internal_notes, totals, cost_rate, sell_rate,
-    public_token, created_by)
-  values (public._next_number('D'), 'draft', q.client_id, q.client, q.title, null, q.event_place, q.intro, v_lines, q.discount_pct,
+    event_note, deliverables, gift_note, public_token, created_by)
+  values (public._next_number(coalesce(nullif(st.quote_prefix, ''), 'D')), 'draft', q.client_id, q.client, q.title, null, q.event_place, q.intro, v_lines, q.discount_pct,
     q.discount_label, q.deposit_pct, q.vat_mode, q.vat_rate, q.rounds_allowed, q.auto_project, public._today() + st.validity_days, q.notes,
     left('Copie de ' || q.number || case when q.internal_notes <> '' then E'\n' || q.internal_notes else '' end, 4000),
     public._quote_totals(v_lines, q.discount_pct, q.vat_mode, q.vat_rate, q.deposit_pct, q.cost_rate), q.cost_rate, q.sell_rate,
-    encode(extensions.gen_random_bytes(24), 'hex'), public.my_name(null))
+    q.event_note, q.deliverables, q.gift_note, encode(extensions.gen_random_bytes(24), 'hex'), public.my_name(null))
   returning id into nid;
   return nid;
 end $$;
@@ -2036,7 +2123,7 @@ begin
   values (v_num, q.id, v_kind, v_net, v_vat, v_total, v_due, jsonb_build_object(
       'org', public._org_public(),
       'client', q.client - 'email' - 'phone',
-      'title', q.title, 'event_date', q.event_date, 'event_place', q.event_place,
+      'title', q.title, 'event_date', q.event_date, 'event_end', q.event_end, 'event_place', q.event_place,
       'quote_number', q.number, 'accepted_at', q.accepted_at, 'accepted_name', q.accepted_name,
       'lines', public._lines_public((select coalesce(jsonb_agg(l order by o), '[]'::jsonb) from jsonb_array_elements(q.lines) with ordinality as x(l, o)
                 where coalesce(l ->> 'optional', 'false') <> 'true' or (l ->> 'included') = 'true')),
@@ -2129,6 +2216,7 @@ begin
   return jsonb_build_object(
     'number', q.number, 'status', q.status, 'revision', q.revision, 'title', q.title, 'event_date', q.event_date,
     'event_place', q.event_place, 'intro', q.intro, 'notes', q.notes, 'rounds_allowed', q.rounds_allowed,
+    'event_end', q.event_end, 'event_note', q.event_note, 'deliverables', q.deliverables, 'gift_note', q.gift_note,
     'valid_until', q.valid_until, 'date', coalesce(q.sent_at, q.created_at),
     'client', q.client - 'email' - 'phone',
     'lines', public._lines_public(q.lines),
@@ -2142,6 +2230,48 @@ begin
     'invoices', inv
   );
 end $$;
+
+-- Où en est la numérotation cette année (écran Réglages)
+create or replace function public.doc_numbers() returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+declare
+  y int := extract(year from public._today())::int;
+  pre text;
+begin
+  if not public.is_team() then raise exception 'Réservé à l''équipe BORDZZ.'; end if;
+  select coalesce(nullif(quote_prefix, ''), 'D') into pre from public.org_settings where id = 1;
+  return jsonb_build_object('year', y, 'quote_prefix', pre,
+    'next_quote', coalesce((select last from public.doc_counters where kind = pre and year = y), 0) + 1,
+    'next_invoice', coalesce((select last from public.doc_counters where kind = 'F' and year = y), 0) + 1);
+end $$;
+
+-- Reprendre une numérotation commencée ailleurs (devis et factures déjà émis hors de l'espace).
+-- On ne revient jamais en arrière : un numéro déjà donné ne peut pas resservir.
+create or replace function public.doc_number_set(p_kind text, p_next int) returns void
+language plpgsql security definer set search_path = public as $$
+declare
+  y int := extract(year from public._today())::int;
+  k text;
+  cur int;
+begin
+  if not public.is_team() then raise exception 'Réservé à l''équipe BORDZZ.'; end if;
+  if p_kind = 'quote' then
+    select coalesce(nullif(quote_prefix, ''), 'D') into k from public.org_settings where id = 1;
+  elsif p_kind = 'invoice' then
+    k := 'F';
+  else
+    raise exception 'Numérotation inconnue.';
+  end if;
+  if p_next is null or p_next < 1 or p_next > 9999 then raise exception 'Numéro invalide.'; end if;
+  select last into cur from public.doc_counters where kind = k and year = y for update;
+  if p_next <= coalesce(cur, 0) then
+    raise exception 'Le numéro % est déjà passé (le dernier est le %) : on ne revient pas en arrière.', p_next, cur;
+  end if;
+  insert into public.doc_counters (kind, year, last) values (k, y, p_next - 1)
+    on conflict (kind, year) do update set last = p_next - 1;
+end $$;
+revoke execute on function public.doc_numbers(), public.doc_number_set(text, int) from public, anon;
+grant execute on function public.doc_numbers(), public.doc_number_set(text, int) to authenticated;
 
 -- Le client ouvre son lien (p_track = false : ouverture par l'équipe, non comptée)
 create or replace function public.quote_public(p_token text, p_track boolean default true) returns jsonb

@@ -2788,7 +2788,11 @@
      partie « DEVIS ET FACTURES ». La page du client est devis/index.html
      (même calcul des totaux).
      ====================================================================== */
-  const DV_UNITS = ['forfait', 'jour', 'demi-journée', 'heure', 'km', 'pièce', 'vidéo'];
+  const DV_UNITS = ['forfait', 'jour', 'demi-journée', 'heure', 'nuit', 'kit / jour', 'personne', 'vidéo', 'pièce', 'repas', 'km', 'mois'];
+  // Une ligne : son prix (quantité × prix unitaire), puis sa remise (100 % = offert)
+  const dvLineGross = (l) => dvR2(numOr(l.qty, 1) * numOr(l.unit_price, 0));
+  const dvLineNet = (l) => dvR2(dvLineGross(l) * (1 - Math.min(100, Math.max(0, numOr(l.discount, 0))) / 100));
+  const dvIsItem = (l) => l && l.kind !== 'section' && l.kind !== 'note';
   const DV_STATUS = {
     draft: ['Brouillon', ''], sent: ['Envoyé', 'wait'], viewed: ['Vu par le client', 'wait'], accepted: ['Accepté', 'ok'],
     invoiced: ['Facturé', 'ok'], paid: ['Payé', 'ok'], refused: ['Refusé', 'off'], expired: ['Expiré', 'off'], cancelled: ['Annulé', 'off'],
@@ -2897,11 +2901,13 @@
     let hrs = 0;
     let hasCost = false;
     let hasHours = false;
+    let gross = 0;
     for (const l of lines) {
-      if (l.kind === 'section') continue;
+      if (!dvIsItem(l)) continue;
       const q = numOr(l.qty, 1);
-      const line = dvR2(q * numOr(l.unit_price, 0));
+      const line = dvLineNet(l);
       if (l.optional && !l.included) { opt += line; continue; }
+      gross += dvLineGross(l);
       sub += line;
       const c = dvNum(l.unit_cost);
       if (c !== null && !Number.isNaN(c)) { direct += dvR2(q * c); hasCost = true; }
@@ -2909,6 +2915,7 @@
       if (h !== null && !Number.isNaN(h)) { hrs += q * h; hasHours = true; }
     }
     sub = dvR2(sub);
+    gross = dvR2(gross);
     const discount = dvR2((sub * numOr(v.discount_pct, 0)) / 100);
     const net = dvR2(sub - discount);
     const vat = v.vat_mode === 'assujetti' ? dvR2((net * numOr(v.vat_rate, 0)) / 100) : 0;
@@ -2918,6 +2925,7 @@
     const ctime = hasHours && rateOk ? dvR2(hrs * rate) : 0;
     const known = hasCost || (hasHours && rateOk);
     return {
+      gross, offered: dvR2(gross - sub),
       subtotal: sub, discount, net, vat, total, deposit: dvR2((total * numOr(v.deposit_pct, 0)) / 100), options_left: dvR2(opt),
       hours: hasHours ? dvR2(hrs) : null, cost_direct: hasCost ? dvR2(direct) : null, cost_time: hasHours && rateOk ? ctime : null,
       cost: known ? dvR2(direct + ctime) : null, margin: known ? dvR2(net - direct - ctime) : null,
@@ -2927,7 +2935,7 @@
 
   // Prix unitaire conseillé : temps × taux de vente + frais (majorés), arrondi au-delà de 50 €
   function dvSuggest(l, r) {
-    if (!l || l.kind === 'section') return null;
+    if (!dvIsItem(l)) return null;
     const h = dvNum(l.hours);
     const c = dvNum(l.unit_cost);
     const hOk = h !== null && !Number.isNaN(h) && h > 0;
@@ -3017,7 +3025,7 @@
     const q = async (p) => { const { data, error } = await p; if (error) throw error; return data; };
     return {
       async loadAll() {
-        const [quotes, invoices, clients, catalog, org, pricing, templates] = await Promise.all([
+        const [quotes, invoices, clients, catalog, org, pricing, templates, rental] = await Promise.all([
           q(sb.from('quotes').select('*').order('created_at', { ascending: false })),
           q(sb.from('invoices').select('*').order('issued_at')),
           q(sb.from('clients').select('*').order('created_at')),
@@ -3025,8 +3033,9 @@
           q(sb.from('org_settings').select('*').eq('id', 1).maybeSingle()),
           q(sb.from('pricing').select('*').eq('id', 1).maybeSingle()),
           q(sb.from('quote_templates').select('*').order('sort').order('created_at')),
+          q(sb.from('rental_items').select('*').order('sort').order('created_at')),
         ]);
-        return { quotes: quotes || [], invoices: invoices || [], clients: clients || [], catalog: catalog || [], org: org || {}, pricing: pricing || {}, templates: templates || [] };
+        return { quotes: quotes || [], invoices: invoices || [], clients: clients || [], catalog: catalog || [], org: org || {}, pricing: pricing || {}, templates: templates || [], rental: rental || [] };
       },
       rpc: (fn, args) => q(sb.rpc(fn, args)),
       insert: (t, row) => q(sb.from(t).insert(row).select().single()),
@@ -3040,7 +3049,7 @@
     document.title = 'Devis et factures · BORDZZ';
     const stateEl = $('[data-dv-state]');
     const panes = Object.fromEntries($$('[data-dv-pane]').map((p) => [p.dataset.dvPane, p]));
-    let D = { quotes: [], invoices: [], clients: [], catalog: [], org: {}, pricing: {}, templates: [] };
+    let D = { quotes: [], invoices: [], clients: [], catalog: [], org: {}, pricing: {}, templates: [], rental: [] };
     let tab = 'quotes';
     let filter = localStorage.getItem('bz-dv-filter') || 'open';
     let search = '';
@@ -3071,7 +3080,8 @@
       cost: numOr(c && c.cost_rate, null), sell: numOr(c && c.sell_rate, null),
       markup: Number(pr().frais_markup || 0), roundTo: Number(pr().round_to || 5),
     });
-    const newItem = () => ({ label: '', description: '', qty: '1', unit: 'forfait', unit_price: '', unit_cost: '', hours: '', optional: false, included: true });
+    const newItem = () => ({ label: '', description: '', qty: '1', unit: 'forfait', unit_price: '', unit_cost: '', hours: '', discount: '', optional: false, included: true });
+    const unitList = () => hx('datalist', { id: 'dv-units' }, DV_UNITS.map((u) => hx('option', { value: u })));
     const isBlankLine = (l) => l.kind !== 'section' && !String(l.label || '').trim() && dvNum(l.unit_price) === null && dvNum(l.hours) === null;
 
     window.addEventListener('beforeunload', (e) => { if (dirty && !(cur && cur.id && cur.status === 'draft')) { e.preventDefault(); e.returnValue = ''; } });
@@ -3171,10 +3181,11 @@
       const n = (x) => { const v = dvNum(x); return v === null || Number.isNaN(v) ? '' : dvR2(v); };
       return {
         id: cur.id, client_id: cur.client_id, save_client: cur.save_client, client: cur.client,
-        title: cur.title, event_date: cur.event_date || '', event_place: cur.event_place, intro: cur.intro,
-        lines: cur.lines.filter((l) => String(l.label || '').trim()).map((l) => (l.kind === 'section' ? { kind: 'section', label: l.label } : {
-          label: l.label, description: l.description, qty: n(l.qty) === '' ? 1 : n(l.qty), unit: l.unit,
-          unit_price: n(l.unit_price) === '' ? 0 : n(l.unit_price), unit_cost: n(l.unit_cost), hours: n(l.hours),
+        title: cur.title, event_date: cur.event_date || '', event_end: cur.event_end || '', event_place: cur.event_place, intro: cur.intro,
+        event_note: cur.event_note || '', deliverables: cur.deliverables || '', gift_note: cur.gift_note || '',
+        lines: cur.lines.filter((l) => String(l.label || '').trim()).map((l) => (l.kind === 'section' || l.kind === 'note' ? { kind: l.kind, label: l.label } : {
+          label: l.label, description: l.description, qty: n(l.qty) === '' ? 1 : n(l.qty), unit: String(l.unit || '').trim() || 'forfait',
+          unit_price: n(l.unit_price) === '' ? 0 : n(l.unit_price), unit_cost: n(l.unit_cost), hours: n(l.hours), discount: n(l.discount) === '' ? 0 : n(l.discount),
           optional: !!l.optional, included: !l.optional || !!l.included,
         })),
         discount_pct: n(cur.discount_pct) === '' ? 0 : n(cur.discount_pct), discount_label: cur.discount_label,
@@ -3185,10 +3196,11 @@
     }
     function check() {
       for (const l of cur.lines) {
-        if (l.kind === 'section' || !String(l.label || '').trim()) continue;
-        for (const [k, w] of [['qty', 'quantité'], ['unit_price', 'prix'], ['unit_cost', 'frais'], ['hours', 'temps']]) {
+        if (!dvIsItem(l) || !String(l.label || '').trim()) continue;
+        for (const [k, w] of [['qty', 'quantité'], ['unit_price', 'prix'], ['unit_cost', 'frais'], ['hours', 'temps'], ['discount', 'remise']]) {
           if (Number.isNaN(dvNum(l[k]))) return `« ${l.label} » : ${w} illisible.`;
         }
+        if (numOr(l.discount, 0) < 0 || numOr(l.discount, 0) > 100) return `« ${l.label} » : la remise va de 0 à 100 %.`;
       }
       for (const k of ['discount_pct', 'deposit_pct', 'vat_rate', 'cost_rate', 'sell_rate']) if (Number.isNaN(dvNum(cur[k]))) return 'Un nombre des conditions ou des taux est illisible.';
       if (cur.client.email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(cur.client.email.trim())) return 'L\'email du client n\'a pas l\'air valide.';
@@ -3300,12 +3312,13 @@
       const t = dvTotals(cur.lines, cur);
       const p = payload();
       return {
-        number: cur.number || 'D-…', status: 'draft', revision: cur.revision || 0, title: p.title, event_date: p.event_date || null,
+        number: cur.number || `${(D.org && D.org.quote_prefix) || 'D'}-…`, status: 'draft', revision: cur.revision || 0, title: p.title, event_date: p.event_date || null,
+        event_end: p.event_end || null, event_note: p.event_note, deliverables: p.deliverables, gift_note: p.gift_note,
         event_place: p.event_place, intro: p.intro, notes: p.notes, rounds_allowed: Number(p.rounds_allowed) || 0, valid_until: p.valid_until,
         date: new Date().toISOString(), client: { org: p.client.org, name: p.client.name, address: p.client.address, siren: p.client.siren, is_pro: p.client.is_pro },
         lines: p.lines.map(({ unit_cost: _c, hours: _h, ...l }) => l), discount_pct: p.discount_pct, discount_label: p.discount_label,
         deposit_pct: p.deposit_pct === '' ? 0 : p.deposit_pct, vat_mode: p.vat_mode, vat_rate: p.vat_rate === '' ? 0 : p.vat_rate,
-        totals: { subtotal: t.subtotal, discount: t.discount, net: t.net, vat: t.vat, total: t.total, deposit: t.deposit, options_left: t.options_left },
+        totals: { gross: t.gross, offered: t.offered, subtotal: t.subtotal, discount: t.discount, net: t.net, vat: t.vat, total: t.total, deposit: t.deposit, options_left: t.options_left },
         invoices: [], requests: [], org: D.org, at: Date.now(),
       };
     }
@@ -3383,7 +3396,7 @@
             hints.length ? hx('span', { class: `dvq__hint${hints.some((x) => /relancer|retard|facturer|demande/.test(x)) ? ' is-hot' : ''}`, text: hints.join(' · ') }) : null),
           hx('span', { class: 'dvq__amount' }, eur(q.totals && q.totals.total), hr !== null && hr !== undefined ? hx('small', { text: `≈ ${eur0(hr)}/h` }) : null)));
       }));
-      put(pane, 
+      put(pane,
         hasRates() ? null : hx('div', { class: 'dv__tip' },
           hx('p', {}, hx('b', { text: 'Combien vaut une heure de votre travail ? ' }), 'Réglez vos tarifs en quelques minutes : chaque devis vous proposera des prix conseillés et vous dira ce qu\'il vous paie de l\'heure.'),
           hx('button', { class: 'btn', type: 'button', onclick: () => setTab('pricing') }, 'Régler mes tarifs')),
@@ -3407,7 +3420,7 @@
       return {
         id: null, number: '', status: 'draft', client_id: null, save_client: true, revision: 0,
         client: { org: '', name: '', email: '', phone: '', address: '', siren: '', is_pro: true },
-        title: '', event_date: '', event_place: '', intro: '', lines: [newItem()],
+        title: '', event_date: '', event_end: '', event_place: '', event_note: '', deliverables: '', gift_note: '', intro: '', lines: [newItem()],
         discount_pct: '0', discount_label: '', deposit_pct: dvNumTxt(o.deposit_pct ?? 30), vat_mode: o.vat_mode || 'franchise', vat_rate: dvNumTxt(o.vat_rate ?? 20),
         rounds_allowed: 2, auto_project: true, valid_until: dvAddDays(dvToday(), Number(o.validity_days || 30)), notes: '', internal_notes: '',
         cost_rate: dvNumTxt(pr().cost_hour ?? ''), sell_rate: dvNumTxt(pr().sell_hour ?? ''), messages: [],
@@ -3418,9 +3431,10 @@
       return {
         ...c,
         save_client: !!q.client_id,
-        event_date: q.event_date || '',
-        lines: q.lines.map((l) => (l.kind === 'section' ? { kind: 'section', label: l.label } : {
+        event_date: q.event_date || '', event_end: q.event_end || '', event_note: q.event_note || '', deliverables: q.deliverables || '', gift_note: q.gift_note || '',
+        lines: q.lines.map((l) => (l.kind === 'section' || l.kind === 'note' ? { kind: l.kind, label: l.label } : {
           ...l, qty: dvNumTxt(l.qty), unit_price: dvNumTxt(l.unit_price), unit_cost: dvNumTxt(l.unit_cost), hours: dvNumTxt(l.hours),
+          discount: Number(l.discount) ? dvNumTxt(l.discount) : '',
         })),
         discount_pct: dvNumTxt(q.discount_pct), deposit_pct: dvNumTxt(q.deposit_pct), vat_rate: dvNumTxt(q.vat_rate),
         cost_rate: dvNumTxt(q.cost_rate), sell_rate: dvNumTxt(q.sell_rate), messages: q.messages || [],
@@ -3428,10 +3442,11 @@
     }
     // Une ligne de modèle ou de catalogue : sans prix, elle prend le prix conseillé
     function tplLine(l, c) {
-      if (l.kind === 'section') return { kind: 'section', label: l.label };
+      if (l.kind === 'section' || l.kind === 'note') return { kind: l.kind, label: l.label };
       const line = {
         label: l.label || '', description: l.description || '', qty: dvNumTxt(l.qty ?? 1), unit: l.unit || 'forfait',
         unit_price: dvNumTxt(l.unit_price ?? ''), unit_cost: dvNumTxt(l.unit_cost ?? ''), hours: dvNumTxt(l.hours ?? ''),
+        discount: Number(l.discount) ? dvNumTxt(l.discount) : '',
         optional: !!l.optional, included: !!l.optional && !!l.included,
       };
       if (line.unit_price === '') { const s = dvSuggest(line, ratesOf(c)); if (s !== null) line.unit_price = dvNumTxt(s); }
@@ -3443,6 +3458,9 @@
       c.title = d.title || '';
       c.intro = d.intro || '';
       c.notes = d.notes || '';
+      c.event_note = d.event_note || '';
+      c.deliverables = d.deliverables || '';
+      c.gift_note = d.gift_note || '';
       if (d.rounds_allowed !== undefined) c.rounds_allowed = d.rounds_allowed;
       if (d.deposit_pct !== undefined) c.deposit_pct = dvNumTxt(d.deposit_pct);
       c.lines = (d.lines || []).map((l) => tplLine(l, c));
@@ -3453,7 +3471,7 @@
       const c = blank();
       const lines = ((t.data && t.data.lines) || []).map((l) => tplLine(l, c));
       const tt = dvTotals(lines, c);
-      return { n: lines.filter((l) => l.kind !== 'section').length, hours: tt.hours, total: tt.total, priced: lines.some((l) => l.kind !== 'section' && dvNum(l.unit_price)) };
+      return { n: lines.filter(dvIsItem).length, hours: tt.hours, total: tt.total, priced: lines.some((l) => dvIsItem(l) && dvNum(l.unit_price)) };
     }
 
     function openNew() {
@@ -3481,7 +3499,7 @@
       const card = (cls, title, text, meta, onclick, extra) => hx('div', { class: `dvt ${cls}` },
         hx('button', { class: 'dvt__go', type: 'button', onclick }, hx('span', { class: 'dvt__name', text: title }), hx('span', { class: 'dvt__desc', text }), meta ? hx('span', { class: 'dvt__meta', text: meta }) : null),
         extra || null);
-      put(pane, 
+      put(pane,
         hx('div', { class: 'dve__head' },
           hx('button', { class: 'link', type: 'button', onclick: () => { history.pushState(null, '', '?devis'); setTab('quotes', { push: false }); } }, '← Tous les devis'),
           hx('h2', { class: 'dve__title', text: 'Nouveau devis' }),
@@ -3592,9 +3610,12 @@
       const projectBox = hx('section', { class: 'dve__card', id: 'dve-projet' },
         hx('h2', { class: 'st__h', text: 'Projet' }),
         hx('div', { class: 'dve__grid' },
-          fld('Titre du devis', inp('title', { maxlength: 200, placeholder: 'Pagaille 2027 // Aftermovie' }), 'dve__wide'),
-          fld('Date de l\'événement', inp('event_date', { type: 'date' })),
-          fld('Lieu', inp('event_place', { maxlength: 200 })),
+          fld(hx('span', {}, 'Titre du devis ', hx('i', { text: '(dans la ligne « Réf. »)' })), inp('title', { maxlength: 200, placeholder: 'Couverture vidéo' }), 'dve__wide'),
+          fld('Début de l\'événement', inp('event_date', { type: 'date' })),
+          fld(hx('span', {}, 'Fin ', hx('i', { text: '(si plusieurs jours)' })), inp('event_end', { type: 'date' })),
+          fld('Lieu', inp('event_place', { maxlength: 200, placeholder: 'Saint-Brieuc' })),
+          fld(hx('span', {}, 'Formule ', hx('i', { text: '(sous l\'événement)' })), inp('event_note', { maxlength: 300, placeholder: 'Formule Essentielle : 2 personnes sur site, 2 jours' })),
+          fld(hx('span', {}, 'Livrables ', hx('i', { text: '(un par ligne, en haut du devis)' })), area('deliverables', 3, { maxlength: 2000, placeholder: '2 récaps quotidiens de 50 s à 1 min, livrés le lendemain avant 13h\nRushs envoyés en direct au fil de la journée' }), 'dve__wide'),
           fld(hx('span', {}, 'Mot d\'introduction ', hx('i', { text: '(en haut du devis)' })), area('intro', 3, { maxlength: 4000, placeholder: 'Bonjour Camille,\nVoici notre proposition pour…' }), 'dve__wide')));
 
       /* --- Lignes --- */
@@ -3655,16 +3676,37 @@
         if (!editable) row.querySelectorAll('input').forEach((x) => { x.disabled = true; });
         return row;
       }
+      function noteRow(l, i) {
+        const txt = hx('textarea', { class: 'dvn__text', rows: '1', maxlength: 600, 'aria-label': 'Note', placeholder: 'Une note dans le tableau (ex. « Hébergement et repas pris en charge par nos équipes. »)' });
+        txt.value = l.label || '';
+        txt.addEventListener('input', () => { l.label = txt.value; change(); });
+        const row = hx('li', { class: 'dvs dvn', 'data-kind': 'note' },
+          hx('button', { class: 'dvl__grip', type: 'button', title: 'Glisser pour déplacer (ou Alt + flèches)', 'aria-label': 'Déplacer', tabindex: '-1' }, '⋮⋮'),
+          txt,
+          hx('span', { class: 'dvs__sub', text: 'note' }),
+          hx('div', { class: 'dvl__tools' },
+            tool('↑', 'Monter', () => move(i, i - 1), i === 0),
+            tool('↓', 'Descendre', () => move(i, i + 1), i === cur.lines.length - 1),
+            tool('×', 'Retirer la note', () => { cur.lines.splice(i, 1); change(); drawLines(); })));
+        dnd(row, i);
+        if (!editable) txt.disabled = true;
+        return row;
+      }
       function itemRow(l, i) {
         const tot = hx('span', { class: 'dvl__tot' });
+        const giftBtn = hx('button', { class: 'dvl__gift', type: 'button', disabled: !editable, title: 'Offrir cette ligne (remise de 100 %), ou revenir au prix' });
         const sug = hx('button', { class: 'dvl__sug', type: 'button', hidden: true });
         const rate = hx('span', { class: 'dvl__rate' });
         let pu;
         const upd = () => {
           const qn = dvNum(l.qty);
           const pn = dvNum(l.unit_price);
-          tot.textContent = Number.isNaN(qn) || Number.isNaN(pn) ? '?' : eur(dvR2((qn === null ? 1 : qn) * (pn || 0)));
+          const dn = numOr(l.discount, 0);
+          tot.textContent = Number.isNaN(qn) || Number.isNaN(pn) ? '?' : dn >= 100 ? 'Offert' : `${eur(dvLineNet(l))}${dn > 0 ? ` (−${dvPct(dn)})` : ''}`;
           row.classList.toggle('is-off', !!l.optional && !l.included);
+          row.classList.toggle('is-gift', dn >= 100);
+          giftBtn.textContent = dn >= 100 ? '✓ Offert' : 'Offrir';
+          giftBtn.classList.toggle('is-on', dn >= 100);
           const s = dvSuggest(l, ratesOf(cur));
           const h = dvNum(l.hours);
           pu.placeholder = s !== null ? dvNumTxt(s) : 'à fixer';
@@ -3683,7 +3725,7 @@
             sug.className = 'dvl__sug is-muted';
           } else sug.hidden = true;
           const c = numOr(l.unit_cost, 0);
-          rate.textContent = h > 0 && pn !== null && !Number.isNaN(pn) ? `≈ ${eur0((pn - c) / h)}/h` : '';
+          rate.textContent = h > 0 && pn !== null && !Number.isNaN(pn) ? `≈ ${eur0((pn * (1 - Math.min(100, dn) / 100) - c) / h)}/h` : '';
         };
         sug.addEventListener('click', () => {
           const s = dvSuggest(l, ratesOf(cur));
@@ -3712,6 +3754,13 @@
         };
         const numIn = (k, attrs = {}) => lb(k, hx('input', { type: 'text', inputmode: 'decimal', autocomplete: 'off', ...attrs }), { num: true });
         const label = lb('label', hx('input', { type: 'text', class: 'dvl__label', placeholder: 'Désignation', maxlength: 300, 'aria-label': 'Désignation' }));
+        const discIn = numIn('discount', { placeholder: '0', 'aria-label': 'Remise (%)' });
+        giftBtn.addEventListener('click', () => {
+          l.discount = numOr(l.discount, 0) >= 100 ? '' : '100';
+          discIn.value = l.discount;
+          change();
+          upd();
+        });
         label.addEventListener('keydown', (e) => {
           if (e.key !== 'Enter' || e.altKey || !editable) return;
           e.preventDefault();
@@ -3728,7 +3777,7 @@
             label,
             lb('description', hx('textarea', { class: 'dvl__desc', rows: '1', placeholder: 'Détail (facultatif)', maxlength: 2000, 'aria-label': 'Détail' }))),
           hx('label', { class: 'dvl__f dvl__qty' }, hx('span', { text: 'Qté' }), numIn('qty')),
-          hx('label', { class: 'dvl__f dvl__unit' }, hx('span', { text: 'Unité' }), lb('unit', hx('select', {}, DV_UNITS.map((u) => hx('option', { value: u, text: u }))))),
+          hx('label', { class: 'dvl__f dvl__unit' }, hx('span', { text: 'Unité' }), lb('unit', hx('input', { type: 'text', list: 'dv-units', maxlength: 30, autocomplete: 'off', placeholder: 'forfait' }))),
           hx('label', { class: 'dvl__f dvl__pu' }, hx('span', { text: 'Prix unit.' }), pu),
           tot,
           hx('div', { class: 'dvl__int', title: 'Pour l\'équipe seulement : jamais montré au client' },
@@ -3736,6 +3785,8 @@
             hx('label', { class: 'dvl__f dvl__cost', title: 'Frais réels pour une unité : location, défraiement, sous-traitance, licence…' }, hx('span', { text: 'Frais (€)' }), numIn('unit_cost', { placeholder: '—' })),
             sug, rate),
           hx('div', { class: 'dvl__opts' },
+            hx('label', { class: 'dvl__disc' }, 'Remise', discIn, '%'),
+            giftBtn,
             hx('label', {}, lb('optional', hx('input', { type: 'checkbox' }), { redraw: true }), ' Option'),
             l.optional ? hx('label', {}, lb('included', hx('input', { type: 'checkbox' })), ' cochée d\'office') : null),
           hx('div', { class: 'dvl__tools' },
@@ -3753,22 +3804,23 @@
       updLines = () => {
         let sec = null;
         let sub = 0;
-        const flush = () => { if (sec) sec.textContent = sub ? eur(sub) : ''; };
+        const flush = () => { if (sec) sec.textContent = eur(sub); };
         Array.from(linesBox.children).forEach((row, i) => {
           const l = cur.lines[i];
           if (!l) return;
           if (l.kind === 'section') { flush(); sec = row.querySelector('[data-sec-sub]'); sub = 0; return; }
-          if (!(l.optional && !l.included)) sub += dvR2(numOr(l.qty, 1) * numOr(l.unit_price, 0));
+          if (!dvIsItem(l)) return;
+          if (!(l.optional && !l.included)) sub += dvLineNet(l);
         });
         flush();
       };
       // Le détail d'une ligne s'agrandit avec son texte
       const fit = (ta) => { ta.style.height = 'auto'; ta.style.height = `${ta.scrollHeight + 2}px`; };
-      linesBox.addEventListener('input', (e) => { if (e.target.classList.contains('dvl__desc')) fit(e.target); });
+      linesBox.addEventListener('input', (e) => { if (e.target.classList.contains('dvl__desc') || e.target.classList.contains('dvn__text')) fit(e.target); });
       function drawLines() {
-        put(linesBox, ...cur.lines.map((l, i) => (l.kind === 'section' ? sectionRow(l, i) : itemRow(l, i))));
+        put(linesBox, ...cur.lines.map((l, i) => (l.kind === 'section' ? sectionRow(l, i) : l.kind === 'note' ? noteRow(l, i) : itemRow(l, i))));
         updLines();
-        requestAnimationFrame(() => $$('.dvl__desc', linesBox).forEach(fit));
+        requestAnimationFrame(() => $$('.dvl__desc, .dvn__text', linesBox).forEach(fit));
       }
       drawLines();
 
@@ -3810,6 +3862,37 @@
         catBtn.setAttribute('aria-expanded', String(open));
         if (open) { tplPanel.hidden = true; drawCat(); catSearch.focus(); }
       }
+      // Un pack de matériel loué : les éléments cochés, leurs tarifs par jour, le nombre de kits et de jours
+      async function addRental() {
+        const items = (D.rental || []).filter((x) => x.active);
+        if (!items.length) { toast('Ajoutez d\'abord votre matériel à louer (onglet Catalogue).'); return; }
+        const r = await ask({
+          title: 'Location de matériel',
+          text: 'Cochez ce que contient un kit : son prix par jour est la somme des tarifs. Une ligne « kit / jour » est ajoutée au devis, avec le détail.',
+          fields: [
+            { key: 'name', label: 'Nom du pack', value: 'Pack caméra & optiques', max: 120 },
+            { key: 'kits', label: 'Nombre de kits (un par personne sur place)', value: '1', max: 3 },
+            { key: 'days', label: 'Nombre de jours', value: '1', max: 4 },
+            ...items.map((x) => ({ key: `i_${x.id}`, type: 'checkbox', label: `${x.category ? `${x.category} · ` : ''}${x.label} — ${eur0(x.day_rate)}/jour`, value: true })),
+            { key: 'gift', type: 'checkbox', label: 'Offert au client (remise de 100 %)', value: false },
+          ],
+          ok: 'Ajouter au devis',
+        });
+        if (!r) return;
+        const chosen = items.filter((x) => r[`i_${x.id}`]);
+        if (!chosen.length) { toast('Cochez au moins un élément.'); return; }
+        const kits = Math.max(1, Math.round(numOr(r.kits, 1)));
+        const days = Math.max(0.5, numOr(r.days, 1));
+        const rate = dvR2(chosen.reduce((sum, x) => sum + Number(x.day_rate), 0));
+        addLines([{
+          label: `${r.name || 'Pack matériel'}${kits > 1 ? ` × ${kits}` : ''}`,
+          description: `${kits > 1 ? 'Par kit' : 'Comprend'} : ${chosen.map((x) => `${x.label} (${eur0(x.day_rate)}/j)`).join(' · ')}`,
+          qty: dvNumTxt(dvR2(kits * days)), unit: 'kit / jour', unit_price: dvNumTxt(rate), unit_cost: '', hours: '',
+          discount: r.gift ? '100' : '', optional: false, included: true,
+        }]);
+        toast(`Pack ajouté : ${eur0(rate)} par kit et par jour.`, true);
+      }
+
       // Les modèles : ajouter leurs lignes au devis
       const tplPanel = hx('div', { class: 'dvcat', hidden: true }, hx('div', { class: 'dvcat__list' }, D.templates.map((t) => {
         const st = tplStats(t);
@@ -3820,6 +3903,9 @@
           if (!cur.title && d.title) cur.title = d.title;
           if (!cur.intro && d.intro) cur.intro = d.intro;
           if (!cur.notes && d.notes) cur.notes = d.notes;
+          if (!cur.event_note && d.event_note) cur.event_note = d.event_note;
+          if (!cur.deliverables && d.deliverables) cur.deliverables = d.deliverables;
+          if (!cur.gift_note && d.gift_note) cur.gift_note = d.gift_note;
           if (cur.lines.length === 1 && isBlankLine(cur.lines[0])) cur.lines = [];
           cur.lines.push(...(d.lines || []).map((l) => tplLine(l, cur)));
           change();
@@ -3830,7 +3916,7 @@
       const tplBtn = hx('button', { class: 'btn btn--ghost', type: 'button', disabled: !editable || !D.templates.length, onclick: () => { tplPanel.hidden = !tplPanel.hidden; if (!tplPanel.hidden) catPanel.hidden = true; } }, 'Modèle ▾');
       const linesCard = hx('section', { class: 'dve__card', id: 'dve-lignes' },
         hx('h2', { class: 'st__h', text: 'Lignes' }),
-        hx('p', { class: 'st__hint', text: 'Le temps et les frais (en pointillés) restent entre vous : ils donnent le prix conseillé et la rentabilité. Une option est cochée ou non par le client sur sa page. Entrée dans une désignation : nouvelle ligne ; « 2*450 » dans un nombre : le calcul est fait.' }),
+        hx('p', { class: 'st__hint', text: 'Le temps et les frais (en pointillés) restent entre vous : ils donnent le prix conseillé et la rentabilité. « Offrir » met une remise de 100 % : la ligne s\'affiche « Offert » et rejoint l\'encadré « Ce que nous offrons ». Une option est cochée ou non par le client. Entrée dans une désignation : nouvelle ligne ; « 2*450 » dans un nombre : le calcul est fait.' }),
         linesBox,
         hx('div', { class: 'dve__add' },
           hx('button', { class: 'btn btn--ghost', type: 'button', disabled: !editable, onclick: () => {
@@ -3847,6 +3933,14 @@
             const last = linesBox.lastElementChild && linesBox.lastElementChild.querySelector('input');
             if (last) last.focus();
           } }, '+ Titre de partie'),
+          hx('button', { class: 'btn btn--ghost', type: 'button', disabled: !editable, onclick: () => {
+            cur.lines.push({ kind: 'note', label: '' });
+            change();
+            drawLines();
+            const last = linesBox.lastElementChild && linesBox.lastElementChild.querySelector('textarea');
+            if (last) last.focus();
+          } }, '+ Note'),
+          hx('button', { class: 'btn btn--ghost', type: 'button', disabled: !editable, onclick: addRental }, 'Location de matériel…'),
           catBtn, tplBtn),
         catPanel, tplPanel);
 
@@ -3869,7 +3963,8 @@
           fld('Taux de TVA (%)', vatRate),
           hx('label', { class: 'dve__check dve__span3' }, bind(hx('input', { type: 'checkbox' }), 'auto_project'),
             hx('span', { text: 'À l\'acceptation, créer l\'espace client du projet (avec ces tours de retours et l\'email du client)' })),
-          fld(hx('span', {}, 'Remarques ', hx('i', { text: '(visibles par le client)' })), area('notes', 2, { maxlength: 4000, placeholder: 'Livraison sous 3 semaines…' }), 'dve__span3'),
+          fld(hx('span', {}, 'Conditions particulières ', hx('i', { text: '(droits, accès, livraison… un paragraphe par ligne, visibles par le client)' })), area('notes', 3, { maxlength: 4000, placeholder: 'Droits : le festival peut diffuser librement les contenus livrés…\nAccès : l\'organisation fournit des accréditations tous accès…' }), 'dve__span3'),
+          fld(hx('span', {}, 'Encadré « Ce que nous offrons » ', hx('i', { text: '(facultatif : votre mot, sous la liste des lignes offertes)' })), area('gift_note', 2, { maxlength: 600, placeholder: 'Nous mettons notre équipement et ces prestations à disposition gratuitement pour soutenir l\'événement.' }), 'dve__span3'),
           fld(hx('span', {}, 'Notes internes ', hx('i', { text: '(jamais montrées au client)' })), area('internal_notes', 2, { maxlength: 4000 }), 'dve__span3 dve__internal')));
 
       const form = hx('div', { class: 'dve__form' }, clientBox, projectBox, linesCard, condCard);
@@ -3891,7 +3986,7 @@
         editable && ['sent', 'viewed'].includes(cur.status) ? hx('p', { class: 'dve__lock is-warn', text: 'Le client voit déjà ce devis : vos changements apparaîtront au même lien (nouvelle révision) dès que vous enregistrez. Pensez à le lui renvoyer.' }) : null,
         nav);
 
-      put(pane, head, hx('div', { class: `dve${editable ? '' : ' is-locked'}` }, form, side));
+      put(pane, unitList(), head, hx('div', { class: `dve${editable ? '' : ' is-locked'}` }, form, side));
       markSaveState();
     }
 
@@ -3906,9 +4001,10 @@
       const t = dvTotals(cur.lines, cur);
       const ttc = cur.vat_mode === 'assujetti';
       const rows = [];
-      if (t.discount) { rows.push(['Sous-total', eur(t.subtotal)]); rows.push([`Remise ${dvPct(numOr(cur.discount_pct, 0))}`, `−${eur(t.discount)}`]); }
+      if (t.offered) { rows.push(['Valeur totale', eur(t.gross)]); rows.push(['Offert', `−${eur(t.offered)}`, 'is-gift']); }
+      if (t.discount) { if (!t.offered) rows.push(['Sous-total', eur(t.subtotal)]); rows.push([`Remise ${dvPct(numOr(cur.discount_pct, 0))}`, `−${eur(t.discount)}`]); }
       if (ttc) { rows.push(['Total HT', eur(t.net)]); rows.push([`TVA ${dvPct(numOr(cur.vat_rate, 0))}`, eur(t.vat)]); }
-      rows.push([ttc ? 'Total TTC' : 'Total', eur(t.total), 'is-total']);
+      rows.push([ttc ? 'Net à payer TTC' : 'Net à payer', eur(t.total), 'is-total']);
       if (t.deposit) rows.push([`Acompte ${dvPct(numOr(cur.deposit_pct, 0))}`, eur(t.deposit), 'is-soft']);
       if (t.options_left) rows.push(['Options non cochées', `+${eur(t.options_left)}`, 'is-soft']);
       const totals = hx('table', { class: 'dve__sum' }, hx('tbody', {}, rows.map(([a, b, c]) => hx('tr', { class: c || '' }, hx('td', { text: a }), hx('td', { text: b })))));
@@ -4188,7 +4284,8 @@
       const p = payload();
       const data = {
         title: p.title, intro: p.intro, notes: p.notes, rounds_allowed: Number(p.rounds_allowed) || 0, deposit_pct: p.deposit_pct === '' ? undefined : p.deposit_pct,
-        lines: p.lines.map((l) => (l.kind === 'section' ? l : { ...l, unit_price: r.prices ? l.unit_price : undefined, included: l.optional ? l.included : undefined })),
+        event_note: p.event_note, deliverables: p.deliverables, gift_note: p.gift_note,
+        lines: p.lines.map((l) => (!dvIsItem(l) ? l : { ...l, unit_price: r.prices ? l.unit_price : undefined, included: l.optional ? l.included : undefined })),
       };
       const sort = D.templates.reduce((m, x) => Math.max(m, Number(x.sort) || 0), 0) + 10;
       if (await act('Modèle', () => api.insert('quote_templates', { name: r.name, description: r.description, data, sort }), `Modèle « ${r.name} » créé : il apparaît dans « Nouveau devis ».`)) await reload();
@@ -4394,7 +4491,7 @@
         simIn.addEventListener('input', () => { sim.days = simIn.value; sim.touched = true; drawSim(); });
         drawSim();
         const big = (l, v, s, cls = '') => hx('div', { class: `prc__big ${cls}` }, hx('span', { text: l }), hx('b', { text: v }), s ? hx('small', { text: s }) : null);
-        put(res, 
+        put(res,
           prWarn(m),
           c.hours > 0 && c.total > 0 ? null : hx('p', { class: 'dve__p', text: 'Remplissez au moins les charges ou la rémunération, et le temps vendu : le calcul se fait en direct.' }),
           big('Une heure vous coûte', `${eur(c.cost)}`, c.hours > 0 ? `${eur0(c.total)} à couvrir ÷ ${Math.round(c.hours).toLocaleString('fr-FR')} h vendues. En dessous, vous perdez de l'argent.` : 'coût de revient : en dessous, vous perdez de l\'argent'),
@@ -4436,7 +4533,7 @@
           renderPricing();
         }
       });
-      put(pane, 
+      put(pane,
         hx('div', { class: 'dve__head' },
           hx('h2', { class: 'dve__title', text: 'Vos tarifs' }),
           hx('p', { class: 'st__hint', text: 'Pour l\'équipe seulement. On additionne ce que coûte l\'association sur un an, puis on le divise par les heures réellement vendues : c\'est ce que coûte une heure de travail. Avec une marge, ça donne le taux à vendre. Les devis s\'en servent pour proposer des prix conseillés.' })),
@@ -4473,7 +4570,7 @@
         const signed = qs.filter((q) => ['accepted', 'invoiced', 'paid'].includes(q.status)).reduce((s, q) => s + Number(q.totals.total || 0), 0);
         return `${plural(qs.length, 'devis', 'devis')}${signed ? ` · ${eur(signed)} signés` : ''}`;
       };
-      put(pane, 
+      put(pane,
         hx('div', { class: 'dv__bar' }, hx('p', { class: 'st__state', text: plural(D.clients.length, 'client', 'clients') }),
           hx('button', { class: 'btn btn--rec', type: 'button', onclick: () => editClient(null) }, 'Nouveau client')),
         D.clients.length ? hx('ol', { class: 'dv__list' }, D.clients.slice().sort((a, b) => who(a).localeCompare(who(b), 'fr')).map((c) => hx('li', { class: 'dvc' },
@@ -4514,7 +4611,7 @@
           const hr = dvNum(v.hours);
           if ([up, uc, hr].some((x) => Number.isNaN(x))) { toast('Prix, frais ou temps illisible.'); return; }
           if (!String(v.label).trim()) { toast('La ligne type a besoin d\'un nom.'); return; }
-          const patch = { label: v.label.trim(), description: v.description, category: String(v.category || '').trim().slice(0, 60), unit: v.unit, unit_price: up, unit_cost: uc, hours: hr, optional: v.optional, active: v.active };
+          const patch = { label: v.label.trim(), description: v.description, category: String(v.category || '').trim().slice(0, 60), unit: String(v.unit || '').trim().slice(0, 30) || 'forfait', unit_price: up, unit_cost: uc, hours: hr, optional: v.optional, active: v.active };
           if (await act('Enregistrement', () => api.update('catalog_items', c.id, patch), 'Ligne type enregistrée.')) { await reload(); renderCatalog(); }
         });
         const move = async (d) => {
@@ -4529,7 +4626,7 @@
             f('label', hx('input', { type: 'text', class: 'dvl__label', maxlength: 300, 'aria-label': 'Nom' })),
             f('description', hx('textarea', { class: 'dvl__desc', rows: '1', maxlength: 2000, placeholder: 'Détail', 'aria-label': 'Détail' }))),
           hx('label', { class: 'dvl__f dvk__cat' }, hx('span', { text: 'Rubrique' }), f('category', hx('input', { type: 'text', list: 'dv-cats', maxlength: 60, placeholder: 'Tournage…' }))),
-          hx('label', { class: 'dvl__f dvl__unit' }, hx('span', { text: 'Unité' }), f('unit', hx('select', {}, DV_UNITS.map((u) => hx('option', { value: u, text: u }))))),
+          hx('label', { class: 'dvl__f dvl__unit' }, hx('span', { text: 'Unité' }), f('unit', hx('input', { type: 'text', list: 'dv-units', maxlength: 30, autocomplete: 'off' }))),
           hx('label', { class: 'dvl__f dvl__pu' }, hx('span', { text: 'Prix fixe' }), f('unit_price', hx('input', { type: 'text', inputmode: 'decimal', placeholder: '—' }))),
           hx('label', { class: 'dvl__f dvl__hours' }, hx('span', { text: 'Temps (h)' }), f('hours', hx('input', { type: 'text', inputmode: 'decimal', placeholder: '—' }))),
           hx('label', { class: 'dvl__f dvl__cost' }, hx('span', { text: 'Frais (€)' }), f('unit_cost', hx('input', { type: 'text', inputmode: 'decimal', placeholder: '—' }))),
@@ -4565,8 +4662,37 @@
               if (await act('Suppression', () => api.remove('quote_templates', t.id), 'Modèle supprimé.')) { await reload(); renderCatalog(); }
             } }, 'Supprimer')));
       };
-      put(pane, 
-        datalist,
+      // Le matériel à louer : un tarif par jour pour chaque élément
+      const rentals = (D.rental || []).slice();
+      const rentRow = (x) => {
+        const v = { ...x, day_rate: dvNumTxt(x.day_rate) };
+        const saveBtn = hx('button', { class: 'btn', type: 'button', disabled: true }, 'Enregistrer');
+        const f = (k, el2) => {
+          if (el2.type === 'checkbox') el2.checked = !!v[k]; else el2.value = v[k] ?? '';
+          el2.addEventListener(el2.type === 'checkbox' ? 'change' : 'input', () => { v[k] = el2.type === 'checkbox' ? el2.checked : el2.value; saveBtn.disabled = false; li.classList.add('is-dirty'); });
+          return el2;
+        };
+        saveBtn.addEventListener('click', async () => {
+          const rate = dvNum(v.day_rate);
+          if (rate === null || Number.isNaN(rate) || rate < 0) { toast('Tarif par jour illisible.'); return; }
+          if (!String(v.label).trim()) { toast('Donnez un nom au matériel.'); return; }
+          if (await act('Enregistrement', () => api.update('rental_items', x.id, { label: v.label.trim(), category: String(v.category || '').trim().slice(0, 60), day_rate: rate, active: v.active }), 'Matériel enregistré.')) { await reload(); renderCatalog(); }
+        });
+        const li = hx('li', { class: `dvr${x.active ? '' : ' is-off'}` },
+          f('label', hx('input', { type: 'text', class: 'dvl__label', maxlength: 200, 'aria-label': 'Matériel' })),
+          hx('label', { class: 'dvl__f' }, hx('span', { text: 'Rubrique' }), f('category', hx('input', { type: 'text', list: 'dv-rcats', maxlength: 60, placeholder: 'Caméras…' }))),
+          hx('label', { class: 'dvl__f dvl__pu' }, hx('span', { text: '€ / jour' }), f('day_rate', hx('input', { type: 'text', inputmode: 'decimal' }))),
+          hx('label', { class: 'dvr__on' }, f('active', hx('input', { type: 'checkbox' })), ' Proposé'),
+          hx('button', { class: 'dvl__tool', type: 'button', title: 'Supprimer', 'aria-label': 'Supprimer', onclick: async () => {
+            if (!window.confirm(`Supprimer « ${x.label} » ? Les devis déjà faits ne changent pas.`)) return;
+            if (await act('Suppression', () => api.remove('rental_items', x.id), 'Matériel supprimé.')) { await reload(); renderCatalog(); }
+          } }, '×'),
+          saveBtn);
+        return li;
+      };
+      const rentTotal = rentals.filter((x) => x.active).reduce((sum, x) => sum + Number(x.day_rate), 0);
+      put(pane,
+        datalist, unitList(), hx('datalist', { id: 'dv-rcats' }, [...new Set(rentals.map((x) => x.category).filter(Boolean))].map((c) => hx('option', { value: c }))),
         hx('div', { class: 'dv__bar' },
           hx('p', { class: 'st__hint dv__hint', text: 'Les lignes types qu\'on ajoute en un clic dans un devis. Laissez le prix vide : il sera calculé avec vos tarifs à partir du temps et des frais (« conseillé »). Mettez un prix fixe seulement pour ce qui ne dépend pas du temps. « Proposée » décochée : la ligne n\'apparaît plus.' }),
           hx('button', { class: 'btn btn--rec', type: 'button', onclick: async () => {
@@ -4574,6 +4700,14 @@
             if (await act('Ajout', () => api.insert('catalog_items', { label: 'Nouvelle ligne', unit: 'forfait', sort }), 'Ligne ajoutée en bas du catalogue.')) { await reload(); renderCatalog(); const l = $$('.dvk .dvl__label', pane).pop(); if (l) { l.focus(); l.select(); } }
           } }, 'Ajouter une ligne type')),
         hx('ol', { class: 'dvl__list' }, items.map(row)),
+        hx('h2', { class: 'st__h dv__h2', text: 'Matériel à louer' }),
+        hx('div', { class: 'dv__bar' },
+          hx('p', { class: 'st__hint dv__hint', text: `Le tarif de location par jour de chaque élément. Dans un devis, « Location de matériel… » compose un pack : son prix par jour est la somme des éléments cochés${rentals.length ? ` (tout le matériel proposé : ${eur0(rentTotal)} par jour)` : ''}.` }),
+          hx('button', { class: 'btn', type: 'button', onclick: async () => {
+            const sort = rentals.reduce((m, x) => Math.max(m, Number(x.sort) || 0), 0) + 10;
+            if (await act('Ajout', () => api.insert('rental_items', { label: 'Nouveau matériel', day_rate: 0, sort }), 'Matériel ajouté en bas de la liste.')) { await reload(); renderCatalog(); const l = $$('.dvr .dvl__label', pane).pop(); if (l) { l.focus(); l.select(); } }
+          } }, 'Ajouter du matériel')),
+        rentals.length ? hx('ol', { class: 'dvl__list' }, rentals.map(rentRow)) : hx('p', { class: 'empty empty--hub', text: 'Pas encore de matériel.' }),
         hx('h2', { class: 'st__h dv__h2', text: 'Modèles de devis' }),
         hx('p', { class: 'st__hint', text: 'Un modèle remplit un devis d\'un coup : titres de partie, lignes avec leur temps, introduction. Pour en créer un, partez d\'un devis et choisissez « Enregistrer comme modèle ».' }),
         D.templates.length ? hx('ol', { class: 'dv__list' }, D.templates.map(tplRow)) : hx('p', { class: 'empty empty--hub', text: 'Pas de modèle.' }));
@@ -4596,7 +4730,9 @@
       saveBtn.addEventListener('click', async () => {
         const nums = ['vat_rate', 'deposit_pct', 'validity_days', 'payment_days'];
         const patch = {};
-        for (const k of ['name', 'legal_form', 'address', 'siret', 'rna', 'ape', 'email', 'phone', 'website', 'vat_mode', 'vat_number', 'vat_mention', 'iban', 'bic', 'terms']) patch[k] = String(o[k] ?? '').trim();
+        for (const k of ['name', 'legal_form', 'address', 'siret', 'rna', 'ape', 'email', 'phone', 'website', 'vat_mode', 'vat_number', 'vat_mention', 'iban', 'bic', 'terms', 'quote_prefix']) patch[k] = String(o[k] ?? '').trim();
+        patch.quote_prefix = patch.quote_prefix.toUpperCase() || 'D';
+        if (!/^[A-Z]{1,6}$/.test(patch.quote_prefix)) { toast('Le préfixe des devis : de 1 à 6 lettres, par exemple DEV.'); return; }
         for (const k of nums) {
           const n = dvNum(o[k]);
           if (n === null || Number.isNaN(n)) { toast('Un nombre des réglages est illisible.'); return; }
@@ -4607,7 +4743,7 @@
         if (!patch.name) { toast('Le nom de l\'association est obligatoire.'); return; }
         if (await act('Enregistrement', () => api.update('org_settings', 1, patch), 'Réglages enregistrés : ils valent pour les prochains devis et factures.')) { await reload(); renderSettings(); }
       });
-      put(pane, 
+      put(pane,
         hx('section', { class: 'dve__card' }, hx('h2', { class: 'st__h', text: 'L\'association (en-tête et pied des documents)' }),
           hx('div', { class: 'dve__grid' },
             f('name', 'Nom'), f('legal_form', 'Forme'), f('address', 'Adresse', {}, 'dve__wide'),
@@ -4627,7 +4763,34 @@
             f('payment_days', 'Délai de paiement des factures (jours, 60 au plus)', { inputmode: 'numeric' }))),
         hx('section', { class: 'dve__card' }, hx('h2', { class: 'st__h', text: 'Conditions générales (bas de chaque devis)' }),
           f('terms', 'Texte', { rows: '7', maxlength: '6000' }, 'dve__wide')),
+        numCard(f),
         hx('div', { class: 'dv__bar' }, hx('p', { class: 'st__hint dv__hint', text: 'Un devis accepté et une facture gardent les mentions du moment où ils ont été faits.' }), saveBtn));
+    }
+
+    // La numérotation : le préfixe des devis, et reprendre une suite commencée ailleurs (devis ou factures déjà émis)
+    function numCard(f) {
+      const box = hx('div', { class: 'dve__grid' }, hx('p', { class: 'dve__p', text: 'Chargement…' }));
+      const card = hx('section', { class: 'dve__card' }, hx('h2', { class: 'st__h', text: 'Numérotation' }),
+        hx('p', { class: 'st__hint', text: 'Le préfixe des devis s\'applique aux prochains devis (DEV-2026-005…). Vous avez déjà émis des devis ou des factures en dehors de l\'espace ? Indiquez le prochain numéro pour continuer la suite. On ne revient jamais en arrière : pour les factures, la loi impose une suite sans trou.' }),
+        hx('div', { class: 'dve__grid' }, f('quote_prefix', 'Préfixe des devis (lettres)', { maxlength: '6', placeholder: 'D' })),
+        box);
+      api.rpc('doc_numbers').then((n) => {
+        const setter = (kind, label, cur, code) => {
+          const input = hx('input', { type: 'text', inputmode: 'numeric', value: String(cur), 'aria-label': label });
+          const btn = hx('button', { class: 'btn btn--ghost', type: 'button', onclick: async () => {
+            const v = Math.round(numOr(input.value, 0));
+            if (v <= 0) { toast('Numéro invalide.'); return; }
+            if (v === cur) { toast('C\'est déjà le prochain numéro.'); return; }
+            if (!window.confirm(`Le prochain ${kind === 'quote' ? 'devis' : 'facture'} portera le numéro ${code}-${n.year}-${String(v).padStart(3, '0')}. Les numéros d'avant ne pourront plus servir. Continuer ?`)) return;
+            if (await act('Numérotation', () => api.rpc('doc_number_set', { p_kind: kind, p_next: v }), 'Numérotation mise à jour.')) renderSettings();
+          } }, 'Appliquer');
+          return hx('div', { class: 'field' }, hx('span', {}, label), hx('div', { class: 'dvnum' }, hx('span', { class: 'dvnum__pre', text: `${code}-${n.year}-` }), input, btn));
+        };
+        put(box,
+          setter('quote', 'Prochain numéro de devis', n.next_quote, n.quote_prefix),
+          setter('invoice', 'Prochain numéro de facture', n.next_invoice, 'F'));
+      }).catch((e) => put(box, hx('p', { class: 'dve__p', text: fr(e) })));
+      return card;
     }
 
     /* ---------- Démarrage ---------- */

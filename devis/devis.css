@@ -147,32 +147,50 @@ button, input, textarea { font: inherit; color: inherit; }
 .crop--br { bottom: -14px; right: -14px; border-bottom-width: 1.5px; border-right-width: 1.5px; }
 
 /* En-tête du document */
-.doc__head { display: grid; grid-template-columns: 1fr auto; gap: 28px; align-items: start; padding-bottom: 26px; border-bottom: 2px solid var(--ink); }
+/* En-tête : l'association à gauche, le document à droite */
+.doc__head { display: grid; grid-template-columns: 1fr auto; gap: 28px; align-items: start; }
 .doc__brand .mark { width: 132px; height: 26px; margin-bottom: 16px; }
 .doc__org { margin: 0; font-size: 10.5px; line-height: 1.6; color: var(--ink-2); }
-.doc__org b { color: var(--ink); }
+.doc__org b { color: var(--ink); font-size: 12px; }
 .doc__kind { text-align: right; }
-.kicker { margin: 0 0 6px; font-size: 10px; letter-spacing: 0.14em; text-transform: uppercase; }
-.kicker::before { content: "●"; color: var(--rec); margin-right: 8px; }
-.doc__kind h1 { margin: 0; font-size: clamp(28px, 5.4vw, 46px); font-weight: 800; font-stretch: 75%; line-height: 0.95; letter-spacing: -0.01em; text-transform: uppercase; }
-.doc__meta { display: grid; grid-template-columns: auto auto; justify-content: end; gap: 2px 14px; margin: 14px 0 0; font-size: 10.5px; }
+.doc__type { margin: 0; font-size: clamp(32px, 6vw, 52px); font-weight: 800; font-stretch: 75%; line-height: 0.9; letter-spacing: -0.01em; text-transform: uppercase; color: var(--rec); -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.doc__no { margin: 10px 0 0; font-size: 12px; font-weight: 700; }
+.doc__meta { display: grid; grid-template-columns: auto auto; justify-content: end; gap: 2px 12px; margin: 6px 0 0; font-size: 10.5px; }
 .doc__meta dt { color: var(--ink-2); }
 .doc__meta dd { margin: 0; font-weight: 600; }
-
-.doc__parties { display: grid; grid-template-columns: 1fr 1fr; gap: 28px; padding: 24px 0; border-bottom: 1px solid var(--rule); }
 .doc__h { margin: 0 0 8px; font-size: 9.5px; font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase; color: var(--ink-2); }
-.doc__parties p { margin: 0; font-size: 11.5px; line-height: 1.6; white-space: pre-line; }
-.doc__parties .big { display: block; font-size: 15px; font-weight: 800; font-stretch: 75%; text-transform: uppercase; line-height: 1.15; margin-bottom: 2px; }
+.doc__h.is-red { color: #c4250d; }
 
-.doc__intro { margin: 24px 0 0; font-size: 12px; line-height: 1.65; white-space: pre-line; }
+/* Le destinataire, dans un encadré à droite */
+.doc__top { display: flex; justify-content: flex-end; margin-top: 22px; }
+.doc__to { width: min(100%, 420px); padding: 14px 16px; border: 1px solid var(--rule); background: rgba(255, 255, 255, 0.35); }
+.doc__to .doc__h { margin-bottom: 6px; }
+.doc__to-name { margin: 0; font-size: 13px; font-weight: 800; }
+.doc__to-more { margin: 3px 0 0; font-size: 11px; line-height: 1.55; white-space: pre-line; }
 
-/* Lignes */
+/* Réf., événement, livrables */
+.doc__ref { margin: 28px 0 0; font-size: 12.5px; font-weight: 700; line-height: 1.5; }
+.doc__ref b { font-weight: 800; }
+.doc__cols { display: grid; grid-template-columns: 1fr 1fr; gap: 28px; margin-top: 20px; }
+.doc__cols p { margin: 0 0 3px; font-size: 11.5px; line-height: 1.55; }
+.doc__deliv { margin: 0; padding-left: 16px; font-size: 11.5px; line-height: 1.55; }
+.doc__deliv li { margin-bottom: 4px; }
+.doc__deliv li::marker { color: #c4250d; }
+.doc__intro { margin: 22px 0 0; font-size: 12px; line-height: 1.65; white-space: pre-line; }
+
+/* Le tableau : bandeau noir, parties sur fond gris, offert en vert */
 .lines { width: 100%; margin: 26px 0 0; border-collapse: collapse; font-size: 11.5px; }
-.lines th { padding: 0 10px 8px; font-size: 9.5px; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: var(--ink-2); text-align: right; border-bottom: 2px solid var(--ink); white-space: nowrap; }
-.lines th:first-child { text-align: left; padding-left: 0; }
+.lines th { padding: 10px 10px; background: var(--ink); color: var(--paper-3); font-size: 9.5px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; text-align: right; white-space: nowrap; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.lines th:first-child { text-align: left; padding-left: 12px; }
+.lines th:last-child { padding-right: 12px; }
 .lines td { padding: 12px 10px; border-bottom: 1px solid var(--rule); vertical-align: top; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.lines td:first-child { padding-left: 0; text-align: left; white-space: normal; width: 100%; }
-.lines td:last-child, .lines th:last-child { padding-right: 0; }
+.lines td:first-child { padding-left: 12px; text-align: left; white-space: normal; width: 100%; }
+.lines td:last-child { padding-right: 12px; }
+.lines td.unit, .lines th.unit { text-align: left; }
+.lines td.unit { color: var(--ink-2); }
+.lines td.disc { color: var(--ink-2); }
+.lines .is-gift { color: var(--ok); font-weight: 700; }
+.lines td.amount small { font-weight: 400; color: var(--ink-2); }
 .line__label { font-weight: 700; }
 .line__desc { display: block; margin-top: 3px; font-size: 10.5px; color: var(--ink-2); white-space: pre-line; }
 .tag { display: inline-block; margin-left: 8px; padding: 1px 6px 0; border: 1px solid var(--rec); color: #c4250d; font-size: 8.5px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; vertical-align: 2px; }
@@ -183,33 +201,36 @@ button, input, textarea { font: inherit; color: inherit; }
 .is-off .line__label { font-weight: 500; }
 .is-off .amount { text-decoration: line-through; text-decoration-thickness: 1px; }
 .off-note { display: block; margin-top: 3px; font-size: 9.5px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-2); }
-/* Les titres de partie (Tournage, Post-production…) */
-.lines tr.sec td { padding: 22px 0 8px; border-bottom: 1px solid var(--ink); }
-.lines tr.sec td:last-child { padding-right: 0; }
-.sec__label { font-size: 11px; font-weight: 800; letter-spacing: 0.12em; text-transform: uppercase; }
-.sec__sum { font-size: 10.5px; color: var(--ink-2); text-align: right; }
-.lines tbody tr.sec:first-child td { padding-top: 12px; }
+.lines tr.sec td { padding: 11px 12px; background: var(--paper-2); border-bottom: 1px solid var(--rule); font-size: 10.5px; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.lines tr.secsum td { padding: 10px 12px; font-weight: 800; border-bottom: 1px solid var(--rule); }
+.lines tr.secsum td:first-child { text-align: right; }
+.lines tr.note td { padding: 10px 12px; font-size: 10.5px; color: var(--ink-2); white-space: pre-line; }
 
-/* Totaux */
-.sum { display: grid; grid-template-columns: minmax(0, 1fr) minmax(260px, 340px); gap: 28px; margin-top: 22px; align-items: start; }
-.sum__note { margin: 0; font-size: 10.5px; color: var(--ink-2); line-height: 1.6; }
-.sum table { width: 100%; border-collapse: collapse; font-size: 11.5px; font-variant-numeric: tabular-nums; }
-.sum td { padding: 6px 0; }
-.sum td:last-child { text-align: right; white-space: nowrap; padding-left: 16px; }
-.sum .is-total td { padding: 12px 0; border-top: 2px solid var(--ink); border-bottom: 2px solid var(--ink); font-size: 15px; font-weight: 800; font-stretch: 75%; text-transform: uppercase; }
-.sum .is-total td:last-child { font-size: 17px; }
-.sum .is-soft td { color: var(--ink-2); font-size: 10.5px; }
-.sum .is-due td { font-weight: 800; font-size: 13px; padding-top: 10px; }
+/* Sous le tableau : ce qui est offert à gauche, les totaux à droite */
+.sum { display: grid; grid-template-columns: minmax(0, 1fr) minmax(280px, 360px); gap: 28px; margin-top: 24px; align-items: start; }
+.gift { padding: 14px 16px; border: 1.5px dashed var(--ok); background: rgba(47, 125, 50, 0.06); color: #23602a; font-size: 11px; line-height: 1.55; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.gift p { margin: 0 0 6px; }
+.gift p:last-child { margin-bottom: 0; }
+.gift__h { font-size: 12.5px; font-weight: 800; }
+.totals { width: 100%; border-collapse: collapse; font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.totals td { padding: 6px 12px; }
+.totals td:last-child { text-align: right; white-space: nowrap; padding-left: 16px; }
+.totals .is-gift td { color: var(--ok); font-weight: 700; }
+.totals .is-strong td { font-weight: 800; border-top: 1px solid var(--ink); }
+.totals .is-total td { padding: 13px 12px; background: var(--ink); color: var(--paper-3); font-size: 14px; font-weight: 800; font-stretch: 75%; text-transform: uppercase; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.totals .is-total td:last-child { font-size: 17px; }
+.totals .is-soft td { color: var(--ink-2); font-size: 10.5px; padding-top: 4px; padding-bottom: 4px; }
+.sum__vat { margin: 8px 12px 0; font-size: 10px; color: var(--ink-2); text-align: right; }
 
 /* Conditions */
-.terms { margin-top: 34px; padding-top: 20px; border-top: 1px solid var(--rule); display: grid; grid-template-columns: 1fr 1fr; gap: 10px 32px; }
-.terms__item { margin: 0; font-size: 10.5px; line-height: 1.6; }
-.terms__item b { display: block; font-size: 9.5px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--ink-2); }
-.terms__wide { grid-column: 1 / -1; white-space: pre-line; }
-.iban { font-weight: 700; letter-spacing: 0.04em; word-break: break-word; }
+.terms { margin-top: 32px; padding-top: 18px; border-top: 1px solid var(--rule); }
+.terms__p { margin: 0 0 7px; font-size: 11px; line-height: 1.6; white-space: pre-line; }
+.terms__p b { font-weight: 800; }
+.terms__p.is-small { font-size: 9.5px; color: var(--ink-2); }
+.terms__notes .terms__p { margin-bottom: 7px; }
 
 /* Bon pour accord */
-.accept { margin-top: 34px; padding: 24px; border: 2px solid var(--ink); scroll-margin-top: 90px; }
+.accept { margin-top: 30px; padding: 24px; border: 2px solid var(--ink); scroll-margin-top: 90px; }
 .accept__h { margin: 0 0 6px; font-size: 20px; font-weight: 800; font-stretch: 75%; text-transform: uppercase; line-height: 1.05; }
 .accept__h::before { content: "●"; color: var(--rec); margin-right: 10px; font-size: 14px; vertical-align: 3px; }
 .accept__lead { margin: 0 0 16px; font-size: 11px; color: var(--ink-2); }
@@ -240,13 +261,13 @@ button, input, textarea { font: inherit; color: inherit; }
 .asks span { display: block; font-size: 9.5px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; color: var(--ink-2); }
 .asks p { margin: 4px 0 0; font-size: 11.5px; line-height: 1.5; white-space: pre-line; }
 #accord > .ask { margin-top: 18px; padding-top: 0; border-top: 0; }
-.banner { margin: 34px 0 0; padding: 16px 18px; background: var(--ink); color: var(--paper-3); font-size: 11.5px; line-height: 1.6; }
+.banner { margin: 30px 0 0; padding: 16px 18px; background: var(--ink); color: var(--paper-3); font-size: 11.5px; line-height: 1.6; }
 .banner b { color: var(--rec); }
 
 /* Tampons */
 .stamp {
   display: inline-block;
-  margin-top: 30px;
+  margin-top: 28px;
   padding: 12px 18px 10px;
   border: 3px solid var(--rec);
   color: #c4250d;
@@ -257,12 +278,13 @@ button, input, textarea { font: inherit; color: inherit; }
 .stamp__h { display: block; font-size: 20px; font-weight: 800; font-stretch: 75%; letter-spacing: 0.04em; text-transform: uppercase; line-height: 1; }
 .stamp__t { display: block; margin-top: 6px; font-size: 10.5px; font-weight: 600; line-height: 1.5; }
 .stamp--ok { border-color: var(--ok); color: var(--ok); }
-.stamp--grey { border-color: var(--ink-2); color: var(--ink-2); }
 
-.sign { margin-top: 34px; display: grid; grid-template-columns: 1fr 1fr; gap: 28px; }
-.sign__box { min-height: 110px; padding: 10px 12px; border: 1px solid var(--ink); font-size: 10px; color: var(--ink-2); }
+/* Les cases à signer (sur papier) */
+.sign { margin-top: 28px; display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
+.sign__box { min-height: 100px; padding: 12px 14px; border: 1px solid var(--rule); font-size: 10.5px; line-height: 1.5; }
+.sign__box b { font-weight: 800; }
 
-.doc__foot { margin-top: 40px; padding-top: 14px; border-top: 1px solid var(--rule); font-size: 9px; line-height: 1.6; color: var(--ink-2); text-align: center; }
+.doc__foot { margin-top: 36px; padding-top: 14px; border-top: 1px solid var(--rule); font-size: 9px; line-height: 1.6; color: var(--ink-2); text-align: center; }
 
 /* Les factures du devis (sous la feuille) */
 .docs { max-width: 880px; margin: 34px auto 0; }
@@ -302,23 +324,27 @@ button, input, textarea { font: inherit; color: inherit; }
   .bar__state { display: none; }
   .bar__logo { margin-right: auto; }
   .bar [data-contact] { display: none; }
-  .doc__head { grid-template-columns: 1fr; gap: 20px; }
+  .doc__head { grid-template-columns: 1fr; gap: 18px; }
   .doc__kind { text-align: left; }
   .doc__meta { justify-content: start; }
-  .doc__parties, .terms, .sign, .sum { grid-template-columns: 1fr; gap: 18px; }
+  .doc__top { justify-content: stretch; }
+  .doc__to { width: 100%; }
+  .doc__cols, .sign, .sum { grid-template-columns: 1fr; gap: 18px; }
   .lines thead { display: none; }
   .lines, .lines tbody, .lines tr, .lines td { display: block; width: 100%; }
   .lines tr { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; padding: 12px 0; border-bottom: 1px solid var(--rule); }
   .lines td { padding: 0; border: 0; text-align: left; }
-  .lines td:first-child { grid-column: 1 / -1; }
-  .lines td.qty { grid-column: 1; color: var(--ink-2); }
-  .lines td.qty::after { content: " × " attr(data-pu); }
-  .lines td.pu { display: none; }
+  .lines td:first-child { grid-column: 1 / -1; padding-left: 0; }
+  .lines td:last-child { padding-right: 0; }
+  .lines td.qty, .lines td.unit, .lines td.disc { display: none; }
+  .lines td.pu { grid-column: 1; color: var(--ink-2); }
+  .lines td.pu::before { content: attr(data-qty) " "; }
   .lines td.amount { grid-column: 2; grid-row: 2; text-align: right; font-weight: 700; }
-  .lines tr.sec { padding: 18px 0 6px; border-bottom: 1px solid var(--ink); }
-  .lines tr.sec td { padding: 0; border: 0; }
-  .lines tr.sec td:first-child { grid-column: 1; }
-  .lines tr.sec .sec__sum { grid-column: 2; grid-row: 1; }
+  .lines tr.sec { padding: 0; border: 0; }
+  .lines tr.sec td { padding: 10px 12px; }
+  .lines tr.secsum { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--rule); }
+  .lines tr.secsum td { display: block; width: auto; padding: 0; border: 0; text-align: left; }
+  .lines tr.note { display: block; padding: 8px 0; }
   .accept { padding: 18px 16px; }
   .docs li a { grid-template-columns: 1fr auto; }
   .docs li a .docs__s { grid-column: 1 / -1; text-align: left; }
@@ -335,10 +361,31 @@ button, input, textarea { font: inherit; color: inherit; }
   .sign.print-only { display: grid !important; }
   .desk { padding: 0; }
   .sheet { max-width: none; padding: 0; background: #fff; box-shadow: none; }
-  .lines tr, .sum, .terms__item, .accept, .stamp, .sign { break-inside: avoid; }
+  .doc__to { background: #fff; }
+  .lines tr, .sum, .terms__p, .stamp, .sign, .gift { break-inside: avoid; }
   .lines tr.sec { break-after: avoid; }
   .lines thead { display: table-header-group; }
   .doc__head { break-after: avoid; }
-  .accept__recap { background: #f0f0ee; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   a { color: inherit; text-decoration: none; }
+  /* Un peu plus serré sur papier : le devis tient en deux pages */
+  .doc__brand .mark { width: 110px; height: 22px; margin-bottom: 10px; }
+  .doc__type { font-size: 40px; }
+  .doc__top { margin-top: 14px; }
+  .doc__ref { margin-top: 18px; }
+  .doc__cols { margin-top: 14px; gap: 22px; }
+  .doc__cols p, .doc__deliv { font-size: 10.5px; }
+  .lines { margin-top: 18px; font-size: 10px; }
+  .lines th { padding: 7px 8px; }
+  .lines td { padding: 8px 8px; }
+  .lines tr.sec td, .lines tr.secsum td, .lines tr.note td { padding: 7px 8px; }
+  .line__desc { font-size: 9px; }
+  .sum { margin-top: 16px; }
+  .gift { font-size: 10px; padding: 10px 12px; }
+  .totals { font-size: 10.5px; }
+  .terms { margin-top: 20px; padding-top: 12px; }
+  .terms__p { font-size: 9.5px; margin-bottom: 5px; }
+  .terms__p.is-small { font-size: 8px; }
+  .sign { margin-top: 18px; }
+  .sign__box { min-height: 80px; }
+  .doc__foot { margin-top: 18px; }
 }
