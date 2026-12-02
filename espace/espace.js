@@ -131,7 +131,7 @@
      DÉMO : tout reste dans le navigateur
      ====================================================================== */
   function demoAdapter() {
-    const SRC = '../assets/video/projects/pagaille.mp4';
+    const SRC = '../assets/video/projects/pagaille/version-courte.mp4';
     const PEOPLE = {
       client: { name: 'Camille', email: 'camille@pagaille.fr' },
       team: { name: 'Alex', email: MAIL },

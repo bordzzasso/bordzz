@@ -22,12 +22,17 @@
       "category": "aftermovie",
       "year": "2026",
       "cover": "assets/img/projects/pagaille.jpg",
-      "preview": "assets/video/projects/pagaille-preview.mp4",
+      "preview": "assets/video/projects/pagaille/preview.mp4",
       "videos": [
         {
-          "title": "",
-          "src": "assets/video/projects/pagaille.mp4",
-          "poster": null
+          "title": "Aftermovie",
+          "src": "assets/video/projects/pagaille/aftermovie.mp4",
+          "poster": "assets/img/projects/pagaille/aftermovie.jpg"
+        },
+        {
+          "title": "Version courte",
+          "src": "assets/video/projects/pagaille/version-courte.mp4",
+          "poster": "assets/img/projects/pagaille/version-courte.jpg"
         }
       ]
     },
