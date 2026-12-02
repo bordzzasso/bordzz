@@ -299,34 +299,78 @@
   /* ------------------------------------------------------------------
      Pointeur (curseur viseur, aperçus)
      ------------------------------------------------------------------ */
-  let mx = -999;
-  let my = -999;
-  const cursor = $('.cursor');
-  const cLabel = $('[data-cursor-label]');
-  const cursorOn = finePointer && !reduced && !!cursor;
-  window.addEventListener('pointermove', (e) => {
-    if (e.pointerType !== 'mouse') return;
-    mx = e.clientX;
-    my = e.clientY;
-    if (cursorOn) {
-      // directement à l'évènement (pas d'attente de la boucle, pas d'amorti)
-      cursor.style.transform = `translate3d(${mx}px,${my}px,0)`;
-      cursor.classList.add('is-visible');
-    }
-  }, { passive: true });
-  root.addEventListener('mouseleave', () => {
-    if (cursorOn) cursor.classList.remove('is-visible');
-  });
-
+  // Le viseur est dessiné comme curseur du système (images faites ici, au pixel près pour les
+  // écrans Retina) : c'est l'ordinateur qui le déplace, donc aucun retard ni saccade, même
+  // quand la page est chargée (vidéo, grain, flou). Blanc sur les parties sombres, noir sur
+  // le papier ; il s'agrandit sur ce qui se clique, avec son étiquette (« Voir », « Lecture »…).
+  const cursorOn = finePointer && !reduced;
+  function buildCursors() {
+    const INK = '#111111';
+    const PAPER = '#ecece8';
+    const font = getComputedStyle(root).getPropertyValue('--font') || 'monospace';
+    // Une image du viseur, à l'échelle k (1 = écran normal, 2 = Retina)
+    const draw = (k, color, halo, big, label) => {
+      const W = big ? 96 : 32;
+      const hx = W / 2;
+      const hy = big ? 40 : 16;
+      const c = document.createElement('canvas');
+      c.width = W * k; c.height = W * k;
+      const g = c.getContext('2d');
+      g.scale(k, k);
+      const box = big ? 64 : 28;
+      const arm = big ? 9 : 7;
+      const x0 = hx - box / 2; const y0 = hy - box / 2; const x1 = x0 + box; const y1 = y0 + box;
+      const rects = [
+        [x0, y0, arm, 1], [x0, y0, 1, arm], [x1 - arm, y0, arm, 1], [x1 - 1, y0, 1, arm],
+        [x0, y1 - 1, arm, 1], [x0, y1 - arm, 1, arm], [x1 - arm, y1 - 1, arm, 1], [x1 - 1, y1 - arm, 1, arm],
+        [hx - 2, hy - 2, 4, 4],
+      ];
+      // Un liseré de l'autre couleur, pour rester lisible sur les photos et les vidéos
+      g.fillStyle = halo;
+      rects.forEach(([x, y, w, h]) => g.fillRect(x - 0.75, y - 0.75, w + 1.5, h + 1.5));
+      g.fillStyle = color;
+      rects.forEach(([x, y, w, h]) => g.fillRect(x, y, w, h));
+      if (label) {
+        g.font = `700 10px ${font}`;
+        if ('letterSpacing' in g) g.letterSpacing = '0.8px';
+        g.textBaseline = 'top';
+        const t = label.toUpperCase();
+        g.lineWidth = 2.5; g.strokeStyle = halo; g.lineJoin = 'round';
+        g.strokeText(t, x0, y1 + 6, W - x0 - 2);
+        g.fillText(t, x0, y1 + 6, W - x0 - 2);
+      }
+      return { url: c.toDataURL('image/png'), hx, hy };
+    };
+    const cur = (tone, big, label) => {
+      const color = tone === 'light' ? INK : PAPER;
+      const halo = tone === 'light' ? 'rgba(236,236,232,.45)' : 'rgba(17,17,17,.45)';
+      const a1 = draw(1, color, halo, big, label);
+      const a2 = draw(2, color, halo, big, label);
+      const fb = big ? 'pointer' : 'crosshair';
+      return `cursor: url("${a1.url}") ${a1.hx} ${a1.hy}, ${fb};`
+        + ` cursor: -webkit-image-set(url("${a1.url}") 1x, url("${a2.url}") 2x) ${a1.hx} ${a1.hy}, ${fb};`
+        + ` cursor: image-set(url("${a1.url}") 1x, url("${a2.url}") 2x) ${a1.hx} ${a1.hy}, ${fb};`;
+    };
+    const H = ':is(a[href], button, [data-cursor], .frame, summary, label)';
+    const labels = [...new Set($$('[data-cursor]').map((el) => el.dataset.cursor).filter(Boolean))];
+    const esc = (v) => v.replace(/["\\]/g, '\\$&');
+    let css = `html.has-cursor, html.has-cursor body, html.has-cursor [data-tone="dark"] { ${cur('dark', false)} }\n`
+      + `html.has-cursor [data-tone="light"] { ${cur('light', false)} }\n`
+      + `html.has-cursor ${H}, html.has-cursor [data-tone="dark"] ${H} { ${cur('dark', true)} }\n`
+      + `html.has-cursor [data-tone="light"] ${H} { ${cur('light', true)} }\n`;
+    labels.forEach((l) => {
+      css += `html.has-cursor [data-cursor="${esc(l)}"], html.has-cursor [data-tone="dark"] [data-cursor="${esc(l)}"] { ${cur('dark', true, l)} }\n`
+        + `html.has-cursor [data-tone="light"] [data-cursor="${esc(l)}"] { ${cur('light', true, l)} }\n`;
+    });
+    let st = $('#bz-cursor');
+    if (!st) { st = document.createElement('style'); st.id = 'bz-cursor'; document.head.appendChild(st); }
+    st.textContent = css;
+  }
   if (cursorOn) {
     root.classList.add('has-cursor');
-    document.addEventListener('pointerover', (e) => {
-      const t = e.target.closest('a, button, [data-cursor], .frame');
-      cursor.classList.toggle('is-hover', !!t);
-      cLabel.textContent = t ? (t.dataset.cursor || '') : '';
-    });
-    window.addEventListener('pointerdown', () => cursor.classList.add('is-down'));
-    window.addEventListener('pointerup', () => cursor.classList.remove('is-down'));
+    buildCursors();
+    // L'étiquette dans la typo du site, une fois celle-ci chargée
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(buildCursors);
   }
 
   // Inclinaison des tirages / du ticket
