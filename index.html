@@ -5,7 +5,7 @@
   <!-- Sécurité : la page ne peut charger que ce qui est listé ici (politique CSP). Un script
        écrit dans la page n'est accepté que par son empreinte (sha256) : si on le modifie,
        recalculer l'empreinte, sinon le navigateur le bloquera. -->
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-GXh3hfOLXszRZGye4EOQr9sLzD8dqd49LYhPsUhC8ro=' https://gc.zgo.at/count.v4.js; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://bordzz.goatcounter.com; media-src 'self'; font-src 'self'; connect-src 'self' https://bordzz.goatcounter.com; frame-src https://www.youtube-nocookie.com https://player.vimeo.com; worker-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; manifest-src 'self'; upgrade-insecure-requests">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-GXh3hfOLXszRZGye4EOQr9sLzD8dqd49LYhPsUhC8ro=' https://gc.zgo.at/count.v4.js; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://bordzz.goatcounter.com; media-src 'self'; font-src 'self'; connect-src 'self' https://bordzz.goatcounter.com https://ganvxtfuahzgnhnnxzxe.supabase.co; frame-src https://www.youtube-nocookie.com https://player.vimeo.com; worker-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; manifest-src 'self'; upgrade-insecure-requests">
   <meta name="referrer" content="strict-origin-when-cross-origin">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>BORDZZ — Association de production vidéo · Aftermovies, clips, festivals, concerts, sport</title>
@@ -38,7 +38,7 @@
   <link rel="icon" href="assets/logo/favicon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <link rel="stylesheet" href="assets/fonts/martian-mono.css">
-  <link rel="stylesheet" href="css/style.css?v=2026-12-02">
+  <link rel="stylesheet" href="css/style.css?v=2026-12-03">
 
   <script>
     // Intro (compte à rebours) : une seule fois par session, jamais si l'utilisateur limite les animations,
@@ -49,8 +49,8 @@
     if (/^#p=/.test(location.hash)) document.documentElement.classList.add('intro-seen');
   </script>
   <script src="js/config.js?v=2026-11-30" defer></script>
-  <script src="js/main.js?v=2026-12-02" defer></script>
-  <script src="js/stats.js?v=2026-11-30c" defer></script>
+  <script src="js/main.js?v=2026-12-03" defer></script>
+  <script src="js/stats.js?v=2026-12-03" defer></script>
 </head>
 <body>
   <a class="skip" href="#main">Aller au contenu</a>
@@ -255,31 +255,46 @@
             <div class="frame__img"><img src="assets/img/team/01.jpg" alt="Portrait de Maël" loading="lazy" width="900" height="900"></div>
             <span class="frame__rec" aria-hidden="true"><i></i>REC</span>
           </div>
-          <div class="frame__cap"><h3 class="frame__name" data-scramble>Maël</h3><span class="frame__meta">Co-fondateur</span></div>
+          <div class="frame__cap"><h3 class="frame__name" data-scramble>Maël</h3><span class="frame__meta">Co-fondateur · photographe</span></div>
         </li>
         <li class="frame" data-reveal style="--d:.08s">
           <div class="frame__strip">
             <div class="frame__img"><img src="assets/img/team/02.jpg" alt="Portrait de Mathys" loading="lazy" width="900" height="900"></div>
             <span class="frame__rec" aria-hidden="true"><i></i>REC</span>
           </div>
-          <div class="frame__cap"><h3 class="frame__name" data-scramble>Mathys</h3><span class="frame__meta">Co-fondateur</span></div>
+          <div class="frame__cap"><h3 class="frame__name" data-scramble>Mathys</h3><span class="frame__meta">Co-fondateur · cadreur</span></div>
         </li>
         <li class="frame" data-reveal style="--d:.16s">
           <div class="frame__strip">
             <div class="frame__img"><img src="assets/img/team/03.jpg" alt="Portrait d'Alex" loading="lazy" width="900" height="900"></div>
             <span class="frame__rec" aria-hidden="true"><i></i>REC</span>
           </div>
-          <div class="frame__cap"><h3 class="frame__name" data-scramble>Alex</h3><span class="frame__meta">Co-fondateur</span></div>
+          <div class="frame__cap"><h3 class="frame__name" data-scramble>Alex</h3><span class="frame__meta">Co-fondateur · cadreur, monteur</span></div>
         </li>
         <li class="frame" data-reveal style="--d:.24s">
           <div class="frame__strip">
             <div class="frame__img"><img src="assets/img/team/04.jpg" alt="Portrait d'Alan" loading="lazy" width="900" height="900"></div>
             <span class="frame__rec" aria-hidden="true"><i></i>REC</span>
           </div>
-          <div class="frame__cap"><h3 class="frame__name" data-scramble>Alan</h3><span class="frame__meta">Co-fondateur</span></div>
+          <div class="frame__cap"><h3 class="frame__name" data-scramble>Alan</h3><span class="frame__meta">Co-fondateur · cadreur, monteur</span></div>
         </li>
       </ul>
     </section>
+
+    <!-- Banderole : là où on a filmé (à compléter ici à chaque nouvel événement) -->
+    <div class="strip strip--events" data-tone="light">
+      <p class="sr-only">On a filmé&nbsp;: Les Ardentes, Pagaille Festival, Allianz Riviera, So La Lune, 63KLUF.</p>
+      <div class="strip__track" data-marquee="1" aria-hidden="true">
+        <div class="strip__group">
+          <span class="strip__label">[On a filmé]</span>
+          <span class="strip__item">Les Ardentes</span><svg class="strip__z"><use href="#bz-z"/></svg>
+          <span class="strip__item">Pagaille Festival</span><svg class="strip__z"><use href="#bz-z"/></svg>
+          <span class="strip__item">Allianz Riviera</span><svg class="strip__z"><use href="#bz-z"/></svg>
+          <span class="strip__item">So La Lune</span><svg class="strip__z"><use href="#bz-z"/></svg>
+          <span class="strip__item">63KLUF</span><svg class="strip__z"><use href="#bz-z"/></svg>
+        </div>
+      </div>
+    </div>
 
     <!-- ============ 03 — PROJETS ============ -->
     <div class="anchor" id="projets" aria-hidden="true"></div>
@@ -365,6 +380,7 @@
             <li><a href="assets/video/projects/the-weeknd/abel-flamme.mp4" data-poster="assets/img/projects/the-weeknd/abel-flamme.jpg">Abel // Flamme</a></li>
             <li><a href="assets/video/projects/the-weeknd/carti-calin.mp4" data-poster="assets/img/projects/the-weeknd/carti-calin.jpg">Carti câlin</a></li>
           </ol>
+          <p class="project__about" hidden>Pour les réseaux sociaux du stade Allianz Riviera : l'aftermovie du concert de The Weeknd et six vidéos courtes.</p>
         </li>
         <li class="project" data-category="concert" data-reveal>
           <a class="project__link" href="assets/video/projects/63kluf/63kluf.mp4" data-cursor="Lecture">
@@ -399,6 +415,33 @@
               <a class="chip chip--ink" href="https://www.instagram.com/bordzz.prod/" target="_blank" rel="noopener" data-cursor="Insta" data-magnetic>Instagram — @bordzz.prod ↗</a>
             </div>
           </div>
+
+          <form class="qform" data-qform novalidate data-reveal style="--d:.15s" aria-labelledby="qform-title">
+            <h3 class="qform__title" id="qform-title">Demander un devis</h3>
+            <p class="qform__note">On répond sous 48&nbsp;h, devis gratuit.</p>
+            <div class="qform__grid">
+              <label class="qform__field"><span>Nom, structure</span><input type="text" name="name" maxlength="120" autocomplete="name" required></label>
+              <label class="qform__field"><span>Email</span><input type="email" name="email" maxlength="200" autocomplete="email" required></label>
+              <label class="qform__field"><span>Type de projet</span>
+                <select name="kind">
+                  <option value="">—</option>
+                  <option value="aftermovie">Aftermovie</option>
+                  <option value="clip">Clip</option>
+                  <option value="festival">Festival</option>
+                  <option value="concert">Concert</option>
+                  <option value="sport">Sport</option>
+                  <option value="autre">Autre</option>
+                </select></label>
+              <label class="qform__field"><span>Date(s)</span><input type="text" name="date" maxlength="100" placeholder="ex. 12–14 juin 2027"></label>
+              <label class="qform__field qform__field--wide"><span>Lieu</span><input type="text" name="place" maxlength="150" placeholder="Ville, salle, festival…"></label>
+              <label class="qform__field qform__field--wide"><span>Votre projet</span><textarea name="message" rows="4" maxlength="4000" required placeholder="L'événement, ce que vous imaginez, le budget si vous l'avez déjà."></textarea></label>
+              <label class="qform__trap" aria-hidden="true">Site web <input type="text" name="website" tabindex="-1" autocomplete="off"></label>
+            </div>
+            <div class="qform__foot">
+              <button class="btn" type="submit" data-cursor="Envoyer" data-magnetic><span class="btn__dot" aria-hidden="true"></span><span class="btn__label">Envoyer la demande</span><span class="btn__arrow" aria-hidden="true">→</span></button>
+              <p class="qform__status" data-qform-status role="status" aria-live="polite"></p>
+            </div>
+          </form>
         </div>
 
         <div class="ticket-wrap" data-reveal style="--d:.15s">
@@ -466,6 +509,7 @@
       <span class="crop crop--tl"></span><span class="crop crop--tr"></span><span class="crop crop--bl"></span><span class="crop crop--br"></span>
       <div class="player__screen" data-player-screen></div>
     </div>
+    <p class="player__about" data-player-about hidden></p>
     <nav class="reel" data-player-reel hidden aria-label="Vidéos du projet">
       <button class="chip reel__nav" type="button" data-reel-prev aria-label="Vidéo précédente">←</button>
       <ol class="reel__strip" data-reel-strip></ol>

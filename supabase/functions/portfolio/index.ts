@@ -117,6 +117,9 @@ export function renderProjects(projects, lang = 'fr') {
         + p.videos.map((v) => `            <li><a href="${esc(v.src)}"${v.poster ? ` data-poster="${esc(v.poster)}"` : ''}>${esc(v.title)}</a></li>\n`).join('')
         + '          </ol>\n';
     }
+    // Le contexte du projet (pour qui, ce qu'on a fait), affiché sous la vidéo dans le lecteur
+    const aboutText = lang === 'en' ? p.about_en : p.about;
+    const about = aboutText ? `          <p class="project__about" hidden>${esc(aboutText)}</p>\n` : '';
     return `        <li class="project" data-category="${esc(p.category)}" data-reveal>\n`
       + `          <a class="project__link" href="${esc(v0.src)}" data-cursor="${w.play}">\n`
       + `            <span class="project__n">${String(i + 1).padStart(3, '0')}</span>\n`
@@ -126,6 +129,7 @@ export function renderProjects(projects, lang = 'fr') {
       + `            <span class="project__year">${esc(p.year)}</span>\n`
       + '          </a>\n'
       + reel
+      + about
       + '        </li>\n';
   }).join('');
 }
@@ -215,7 +219,14 @@ export function prepare(input, oldProjects) {
     const cover = file(p.cover, 'image', `${IMG_DIR}${id}.jpg`, `${label}, vignette`);
     if (!cover) throw new Oops(400, `${label} : il manque la vignette.`);
     const preview = file(p.preview, 'preview', multi ? `${VIDEO_DIR}${id}/preview.mp4` : `${VIDEO_DIR}${id}-preview.mp4`, `${label}, aperçu`);
-    return { id, title, category: p.category, year, cover, preview, videos };
+    const text = (v, what) => {
+      const t = String(v || '').trim().replace(/\s+/g, ' ');
+      if (t.length > 400) throw new Oops(400, `${label} : ${what} trop long (400 caractères au plus).`);
+      return t || undefined;
+    };
+    const about = text(p.about, 'texte de présentation');
+    const about_en = text(p.about_en, 'texte en anglais');
+    return { id, title, category: p.category, year, cover, preview, videos, about, about_en };
   });
 
   const newRefs = managedRefs(projects);

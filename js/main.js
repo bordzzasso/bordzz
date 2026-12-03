@@ -496,6 +496,7 @@
   const pStrip = $('[data-reel-strip]');
   const pTc = $('[data-player-tc]');
   const pShare = $('[data-player-share]');
+  const pAbout = $('[data-player-about]');
   const pad2 = (n) => String(n).padStart(2, '0');
   let pVideo = null; // la vidéo du lecteur (null pour YouTube / Vimeo)
   let pLink = null; // le projet ouvert
@@ -612,6 +613,10 @@
     clearReel();
     pLink = a;
     pVideo = null;
+    const about = $('.project__about', a.closest('.project') || a);
+    const aboutText = about ? about.textContent.trim() : '';
+    if (pAbout) { pAbout.textContent = aboutText; pAbout.hidden = !aboutText; }
+    player.classList.toggle('has-about', !!aboutText);
 
     if (!emb) {
       const card = document.createElement('span');
@@ -637,6 +642,12 @@
       pVideo = v;
       watchSent = new Set();
       v.addEventListener('timeupdate', onWatch);
+      // Avant le carrousel : à la fin d'une vidéo qui n'est pas la dernière, le carrousel enchaîne
+      v.addEventListener('ended', () => {
+        if (reel && reel.video === v && reel.i < reel.items.length - 1) return;
+        showEndcard(v);
+      });
+      v.addEventListener('play', hideEndcard);
       const items = reelItems(a);
       if (items) {
         buildReel(items, v);
@@ -652,6 +663,61 @@
     hidePreview();
     setPlayerOpen(true);
     player.showModal();
+  }
+
+  /* Écran de fin : le projet suivant (dans le filtre en cours), revoir, ou nous écrire */
+  let endcard = null;
+  function hideEndcard() { if (endcard) endcard.hidden = true; }
+  function showEndcard(v) {
+    if (!pLink || !list) return;
+    const links = $$('.project:not([hidden]) .project__link', list);
+    const i = links.indexOf(pLink);
+    const next = links.length > 1 ? links[(i + 1) % links.length] : null;
+    if (!endcard) {
+      endcard = document.createElement('div');
+      endcard.className = 'endcard';
+    }
+    const k = document.createElement('span');
+    k.className = 'endcard__k';
+    k.textContent = next ? tr('Projet suivant', 'Next project') : tr('Fin', 'The end');
+    const kids = [k];
+    if (next) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'endcard__next';
+      b.textContent = `${$('.project__title', next).textContent.replace(/\s+/g, ' ').trim()} →`;
+      b.addEventListener('click', () => openPlayer(next));
+      kids.push(b);
+    }
+    const row = document.createElement('div');
+    row.className = 'endcard__row';
+    const again = document.createElement('button');
+    again.type = 'button';
+    again.className = 'chip';
+    again.textContent = tr('↺ Revoir', '↺ Watch again');
+    again.addEventListener('click', () => {
+      if (reel && reel.video === v && reel.i !== 0) showReel(0);
+      else { v.currentTime = 0; v.play().catch(() => {}); }
+      hideEndcard();
+    });
+    const write = document.createElement('button');
+    write.type = 'button';
+    write.className = 'chip';
+    write.textContent = tr('Un projet comme ça ? Écrivez-nous', 'A project like this? Get in touch');
+    write.addEventListener('click', () => {
+      player.close();
+      const c = $('#contact');
+      if (c) c.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth' });
+      const f = $('[data-qform] input[name="name"]');
+      if (f) setTimeout(() => f.focus({ preventScroll: true }), reduced ? 0 : 700);
+    });
+    row.append(again, write);
+    kids.push(row);
+    endcard.replaceChildren(...kids);
+    endcard.hidden = false;
+    if (endcard.parentNode !== pScreen) pScreen.appendChild(endcard);
+    const first = $('.endcard__next, .chip', endcard);
+    if (first) first.focus({ preventScroll: true });
   }
 
   /* Lecteur de monteur : J recule, K pause, L avance (Maj : 1 s au lieu de 5),
@@ -784,6 +850,53 @@
     const what = t.matches('[data-copy]') ? 'copie' : t.matches('a[href^="mailto:"]') ? 'mail' : 'instagram';
     window.dispatchEvent(new CustomEvent('bz:track', { detail: { name: 'contact', what } }));
   });
+
+  /* Formulaire « Demander un devis » : la demande part à la base, qui prévient l'équipe par mail */
+  const qform = $('[data-qform]');
+  if (qform) {
+    const status = $('[data-qform-status]', qform);
+    const btn = $('button[type="submit"]', qform);
+    const say = (text, kind) => {
+      status.textContent = text;
+      status.classList.toggle('is-ok', kind === 'ok');
+      status.classList.toggle('is-err', kind === 'err');
+    };
+    qform.addEventListener('input', (e) => { if (e.target.hasAttribute('aria-invalid')) e.target.removeAttribute('aria-invalid'); });
+    qform.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const f = qform.elements;
+      const val = (n) => (f[n] ? f[n].value.trim() : '');
+      const bad = (n, msg) => { f[n].setAttribute('aria-invalid', 'true'); f[n].focus(); say(msg, 'err'); };
+      $$('[aria-invalid]', qform).forEach((x) => x.removeAttribute('aria-invalid'));
+      if (val('name').length < 2) return bad('name', tr('Indiquez votre nom.', 'Please enter your name.'));
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(val('email'))) return bad('email', tr('Cette adresse mail n\'a pas l\'air valide.', 'This email address doesn\'t look right.'));
+      if (val('message').length < 10) return bad('message', tr('Dites-nous en un peu plus sur votre projet.', 'Tell us a little more about your project.'));
+      const cfg = (window.BZ_CONFIG && window.BZ_CONFIG.espace) || {};
+      const mail = (window.BZ_CONFIG && window.BZ_CONFIG.email) || 'bordzz.asso@gmail.com';
+      btn.disabled = true;
+      say(tr('Envoi…', 'Sending…'));
+      try {
+        const r = await fetch(`${cfg.supabaseUrl}/rest/v1/rpc/contact_request`, {
+          method: 'POST',
+          headers: { apikey: cfg.supabaseKey, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ p: {
+            name: val('name'), email: val('email'), kind: val('kind'), date: val('date'), place: val('place'),
+            message: val('message'), website: val('website'), lang: EN ? 'en' : 'fr',
+          } }),
+        });
+        const data = await r.json().catch(() => null);
+        if (!r.ok) throw new Error((data && data.message) || '');
+        qform.reset();
+        say(tr('Merci, c\'est envoyé ! On vous répond sous 48 h, à l\'adresse indiquée.', 'Thanks, it\'s sent! We\'ll get back to you within 48 hours.'), 'ok');
+        window.dispatchEvent(new CustomEvent('bz:track', { detail: { name: 'contact', what: 'formulaire' } }));
+      } catch (err) {
+        const m = err && err.message && !/fetch|network/i.test(err.message) ? err.message : '';
+        say(m || tr(`L'envoi n'a pas marché. Écrivez-nous à ${mail}.`, `Sending failed. Please email us at ${mail}.`), 'err');
+      } finally {
+        btn.disabled = false;
+      }
+    });
+  }
 
   /* FR ⇄ EN : on reste sur la même partie de la page */
   $$('.hd__lang a:not([aria-current])').forEach((a) => {

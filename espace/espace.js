@@ -1986,6 +1986,7 @@
 
     const strip = (p) => {
       const out = { title: p.title, category: p.category, year: p.year, cover: p.cover, preview: p.preview ?? null,
+        about: p.about || '', about_en: p.about_en || '',
         videos: p.videos.map((v) => ({ title: v.title || '', src: v.src, poster: v.poster ?? null })) };
       return p.id ? { id: p.id, ...out } : out;
     };
@@ -2114,6 +2115,8 @@
     const nameIn = $('[data-pfe-name]');
     const catIn = $('[data-pfe-cat]');
     const yearIn = $('[data-pfe-year]');
+    const aboutIn = $('[data-pfe-about]');
+    const aboutEnIn = $('[data-pfe-about-en]');
     const vidList = $('[data-pfe-videos]');
     const errEl = $('[data-pfe-err]');
     const okBtn = $('[data-pfe-ok]');
@@ -2290,12 +2293,15 @@
       const p = index >= 0 ? draft[index] : null;
       ed = p
         ? { id: p.id, _key: p._key, title: p.title, category: p.category, year: p.year, cover: p.cover, preview: p.preview, _thumb: p._thumb,
+          about: p.about || '', about_en: p.about_en || '',
           videos: p.videos.map((v) => ({ title: v.title, src: v.src, poster: v.poster, posterThumb: v._thumb, file: null, link: '' })) }
         : { _key: uid(), title: '', category: 'aftermovie', year: String(new Date().getFullYear()), cover: null, preview: null, videos: [{ title: '', src: null, poster: null, file: null, link: '' }] };
       $('[data-pfe-title]').textContent = p ? `Modifier « ${p.title} »` : 'Nouveau projet';
       nameIn.value = ed.title;
       catIn.value = ed.category;
       yearIn.value = ed.year;
+      aboutIn.value = ed.about || '';
+      aboutEnIn.value = ed.about_en || '';
       ed.coverFile = null;
       coverFileIn.value = '';
       errEl.textContent = '';
@@ -2342,6 +2348,8 @@
       ed.title = nameIn.value.trim().replace(/\s+/g, ' ');
       ed.category = catIn.value;
       ed.year = yearIn.value.trim();
+      ed.about = aboutIn.value.trim().replace(/\s+/g, ' ');
+      ed.about_en = aboutEnIn.value.trim().replace(/\s+/g, ' ');
       const multi = ed.videos.length > 1;
       const bad = (m) => { errEl.textContent = m; };
       if (!ed.title) return bad('Il faut un titre.');
@@ -2362,7 +2370,8 @@
       okBtn.disabled = true;
       dlg.classList.add('is-working');
       try {
-        const out = { id: ed.id, _key: ed._key, title: ed.title, category: ed.category, year: ed.year, cover: ed.cover, preview: ed.preview, _thumb: ed._thumb, videos: [] };
+        const out = { id: ed.id, _key: ed._key, title: ed.title, category: ed.category, year: ed.year, cover: ed.cover, preview: ed.preview, _thumb: ed._thumb,
+          about: ed.about, about_en: ed.about_en, videos: [] };
         // 1. Les vidéos
         for (let j = 0; j < ed.videos.length; j += 1) {
           const v = ed.videos[j];

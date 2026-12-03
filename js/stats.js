@@ -8,6 +8,7 @@
      video-<nom>-vu-fin     regardée jusqu'au bout (95 % ou plus)
      partage-<nom>          « Lien à ce moment » copié
      contact-mail / contact-copie / contact-instagram   clics vers l'association
+     contact-formulaire                               demande de devis envoyée par le formulaire
    Pour ne pas compter vos propres visites : ouvrez une fois bordzz.fr/#toggle-goatcounter
    sur chacun de vos appareils (même lien pour réactiver).
    ========================================================================== */
@@ -44,7 +45,7 @@
       title = d.step === 'fin' ? `Vidéo vue jusqu'au bout : ${d.title}` : `Vidéo vue à ${d.step} % : ${d.title}`;
     } else if (d.name === 'share') { path = `partage-${slug(d.title)}`; title = `Lien à un moment copié : ${d.title}`; }
     else if (d.name === 'contact') {
-      const what = { mail: 'clic sur l\'adresse mail', copie: 'adresse mail copiée', instagram: 'clic vers Instagram' }[d.what];
+      const what = { mail: 'clic sur l\'adresse mail', copie: 'adresse mail copiée', instagram: 'clic vers Instagram', formulaire: 'demande de devis envoyée' }[d.what];
       if (!what) return;
       path = `contact-${d.what}`;
       title = `Contact : ${what}`;

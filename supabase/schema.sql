@@ -2643,6 +2643,103 @@ revoke execute on function public.site_stats_range(date, date) from public, anon
 grant execute on function public.site_stats_range(date, date) to authenticated;
 
 -- --------------------------------------------------------------------------
+-- DEMANDES DE DEVIS DU SITE : le formulaire « Contact » de bordzz.fr (sans
+-- compte). La demande est gardée ici et part par mail à la boîte de l'équipe.
+-- Aucun mail n'est envoyé à l'adresse tapée (sinon le formulaire pourrait
+-- servir à écrire à n'importe qui). Garde-fous : 3 demandes par heure et par
+-- adresse IP, 40 par jour en tout, et un champ piège invisible pour les robots.
+-- --------------------------------------------------------------------------
+create table if not exists public.contact_requests (
+  id bigint generated always as identity primary key,
+  at timestamptz not null default now(),
+  name text not null check (length(name) between 2 and 120),
+  email text not null check (email ~ '^[^@\s]+@[^@\s]+\.[^@\s]+$' and length(email) <= 200),
+  kind text not null default '' check (length(kind) <= 40),
+  event_date text not null default '' check (length(event_date) <= 100),
+  place text not null default '' check (length(place) <= 150),
+  message text not null check (length(message) between 10 and 4000),
+  lang text not null default 'fr' check (lang in ('fr', 'en')),
+  ip text,
+  agent text
+);
+create index if not exists contact_requests_at on public.contact_requests (at desc);
+alter table public.contact_requests enable row level security;
+revoke all on public.contact_requests from anon, authenticated;
+grant select, delete on public.contact_requests to authenticated;
+drop policy if exists contact_requests_team on public.contact_requests;
+create policy contact_requests_team on public.contact_requests for select to authenticated using (public.is_team());
+drop policy if exists contact_requests_team_delete on public.contact_requests;
+create policy contact_requests_team_delete on public.contact_requests for delete to authenticated using (public.is_team());
+
+create or replace function public.contact_request(p jsonb) returns jsonb
+language plpgsql security definer set search_path = public, extensions as $$
+declare
+  c jsonb := public._mail_conf();
+  h jsonb;
+  v_ip text;
+  r public.contact_requests%rowtype;
+  en boolean := coalesce(p ->> 'lang', 'fr') = 'en';
+  kinds text[] := array['aftermovie', 'clip', 'festival', 'concert', 'sport', 'autre'];
+  labels jsonb := '{"aftermovie":"Aftermovie","clip":"Clip","festival":"Festival","concert":"Concert","sport":"Sport","autre":"Autre"}';
+begin
+  if jsonb_typeof(p) is distinct from 'object' then raise exception 'Demande illisible.'; end if;
+  -- Le champ piège : invisible pour une personne, rempli par les robots. On fait comme si tout allait bien.
+  if coalesce(trim(p ->> 'website'), '') <> '' then return jsonb_build_object('ok', true); end if;
+  r.name := left(trim(regexp_replace(coalesce(p ->> 'name', ''), '\s+', ' ', 'g')), 120);
+  r.email := lower(left(trim(coalesce(p ->> 'email', '')), 200));
+  r.kind := lower(left(trim(coalesce(p ->> 'kind', '')), 40));
+  r.event_date := left(trim(coalesce(p ->> 'date', '')), 100);
+  r.place := left(trim(coalesce(p ->> 'place', '')), 150);
+  r.message := left(trim(coalesce(p ->> 'message', '')), 4000);
+  r.lang := case when en then 'en' else 'fr' end;
+  if length(r.name) < 2 then
+    raise exception '%', case when en then 'Please enter your name.' else 'Indiquez votre nom.' end;
+  end if;
+  if r.email !~ '^[^@\s]+@[^@\s]+\.[^@\s]+$' then
+    raise exception '%', case when en then 'This email address doesn''t look right.' else 'Cette adresse mail n''a pas l''air valide.' end;
+  end if;
+  if length(r.message) < 10 then
+    raise exception '%', case when en then 'Tell us a little about your project (a few words are enough).' else 'Dites-nous en un peu plus sur votre projet (quelques mots suffisent).' end;
+  end if;
+  if r.kind <> '' and not (r.kind = any (kinds)) then r.kind := 'autre'; end if;
+  begin
+    h := nullif(current_setting('request.headers', true), '')::jsonb;
+  exception when others then h := null;
+  end;
+  v_ip := nullif(trim(split_part(coalesce(h ->> 'x-forwarded-for', h ->> 'x-real-ip', ''), ',', 1)), '');
+  r.ip := v_ip;
+  r.agent := left(coalesce(h ->> 'user-agent', ''), 300);
+  if v_ip is not null and (select count(*) from public.contact_requests where ip = v_ip and at > now() - interval '1 hour') >= 3 then
+    raise exception '%', case when en then 'Several requests already sent: please email us directly.' else 'Plusieurs demandes déjà envoyées : écrivez-nous directement par mail.' end;
+  end if;
+  if (select count(*) from public.contact_requests where at > now() - interval '1 day') >= 40 then
+    raise exception '%', case when en then 'The form is unavailable right now: please email us directly.' else 'Le formulaire est indisponible pour le moment : écrivez-nous directement par mail.' end;
+  end if;
+  insert into public.contact_requests (name, email, kind, event_date, place, message, lang, ip, agent)
+    values (r.name, r.email, r.kind, r.event_date, r.place, r.message, r.lang, r.ip, r.agent)
+    returning * into r;
+  perform public._send_mails('contact_request', null,
+    jsonb_build_array(jsonb_build_object('email', coalesce(nullif(c ->> 'team_inbox', ''), (select email from public.org_settings where id = 1)), 'name', 'BORDZZ')),
+    'Demande de devis · ' || r.name || case when r.kind <> '' then ' · ' || (labels ->> r.kind) else '' end,
+    'Demande depuis le site' || case when en then ' (en anglais)' else '' end,
+    public._esc(r.name),
+    public._p('<b>' || public._esc(r.name) || '</b> (' || public._esc(r.email) || ') a rempli le formulaire du site.')
+      || public._p(
+           case when r.kind <> '' then '<b>Type&nbsp;:</b> ' || (labels ->> r.kind) || '<br>' else '' end
+        || case when r.event_date <> '' then '<b>Date&nbsp;:</b> ' || public._esc(r.event_date) || '<br>' else '' end
+        || case when r.place <> '' then '<b>Lieu&nbsp;:</b> ' || public._esc(r.place) || '<br>' else '' end
+        || '<b>Reçue le&nbsp;:</b> ' || public._fr_date(r.at))
+      || public._alert(replace(public._esc(r.message), E'\n', '<br>'))
+      || public._p('Répondez-lui avec le bouton ci-dessous (ou en écrivant à ' || public._esc(r.email) || '), puis préparez le devis dans l''espace&nbsp;: bordzz.fr/espace/?devis'),
+    'Répondre à ' || public._esc(r.name),
+    'mailto:' || r.email || '?subject=' || replace(replace('BORDZZ · votre demande', ' ', '%20'), '·', '%C2%B7'),
+    'BORDZZ &middot; formulaire de bordzz.fr<br>La demande est aussi gardée dans la base (table contact_requests).');
+  return jsonb_build_object('ok', true);
+end $$;
+revoke execute on function public.contact_request(jsonb) from public;
+grant execute on function public.contact_request(jsonb) to anon, authenticated;
+
+-- --------------------------------------------------------------------------
 -- À FAIRE UNE FOIS : ajouter l'équipe BORDZZ (remplacer par les vrais emails)
 -- --------------------------------------------------------------------------
 -- insert into public.team (email, name) values

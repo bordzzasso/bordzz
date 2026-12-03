@@ -90,7 +90,15 @@ const T = [
   ['alt="Portrait de Mathys"', 'alt="Portrait of Mathys"'],
   ['alt="Portrait d\'Alex"', 'alt="Portrait of Alex"'],
   ['alt="Portrait d\'Alan"', 'alt="Portrait of Alan"'],
-  ['<span class="frame__meta">Co-fondateur</span>', '<span class="frame__meta">Co-founder</span>', 4],
+  ['<span class="frame__meta">Co-fondateur · photographe</span>', '<span class="frame__meta">Co-founder · photographer</span>'],
+  ['<span class="frame__meta">Co-fondateur · cadreur</span>', '<span class="frame__meta">Co-founder · camera operator</span>'],
+  ['<span class="frame__meta">Co-fondateur · cadreur, monteur</span>', '<span class="frame__meta">Co-founder · camera operator, editor</span>', 2],
+
+  // ---- Banderole « On a filmé »
+  ['<!-- Banderole : là où on a filmé (à compléter ici à chaque nouvel événement) -->', '<!-- Banner: where we have filmed -->'],
+  ['<p class="sr-only">On a filmé&nbsp;: Les Ardentes, Pagaille Festival, Allianz Riviera, So La Lune, 63KLUF.</p>',
+    '<p class="sr-only">We have filmed: Les Ardentes, Pagaille Festival, Allianz Riviera, So La Lune, 63KLUF.</p>'],
+  ['<span class="strip__label">[On a filmé]</span>', '<span class="strip__label">[We filmed]</span>'],
 
   // ---- 03 Projets
   ['data-scramble-in>Projets</h2>', 'data-scramble-in>Work</h2>'],
@@ -109,6 +117,23 @@ const T = [
   ['data-cursor="Écrire"', 'data-cursor="Write"'],
   ['data-magnetic>Copier l\'adresse</button>', 'data-magnetic>Copy address</button>'],
   ['aria-label="Carte de visite BORDZZ"', 'aria-label="BORDZZ business card"'],
+
+  // ---- Formulaire « Demander un devis »
+  ['<h3 class="qform__title" id="qform-title">Demander un devis</h3>', '<h3 class="qform__title" id="qform-title">Request a quote</h3>'],
+  ['<p class="qform__note">On répond sous 48&nbsp;h, devis gratuit.</p>', '<p class="qform__note">We reply within 48 hours, free quote.</p>'],
+  ['<span>Nom, structure</span>', '<span>Name, organisation</span>'],
+  ['<span>Type de projet</span>', '<span>Type of project</span>'],
+  ['<option value="clip">Clip</option>', '<option value="clip">Music video</option>'],
+  ['<option value="autre">Autre</option>', '<option value="autre">Other</option>'],
+  ['<span>Date(s)</span><input type="text" name="date" maxlength="100" placeholder="ex. 12–14 juin 2027">',
+    '<span>Date(s)</span><input type="text" name="date" maxlength="100" placeholder="e.g. 12–14 June 2027">'],
+  ['<span>Lieu</span><input type="text" name="place" maxlength="150" placeholder="Ville, salle, festival…">',
+    '<span>Location</span><input type="text" name="place" maxlength="150" placeholder="City, venue, festival…">'],
+  ['<span>Votre projet</span><textarea name="message" rows="4" maxlength="4000" required placeholder="L\'événement, ce que vous imaginez, le budget si vous l\'avez déjà."></textarea>',
+    '<span>Your project</span><textarea name="message" rows="4" maxlength="4000" required placeholder="The event, what you have in mind, the budget if you already know it."></textarea>'],
+  ['aria-hidden="true">Site web <input', 'aria-hidden="true">Website <input'],
+  ['data-cursor="Envoyer"', 'data-cursor="Send"'],
+  ['<span class="btn__label">Envoyer la demande</span>', '<span class="btn__label">Send request</span>'],
 
   // ---- Pied de page, lecteur
   ['<span>© 2026 BORDZZ — Association de production vidéo</span>', '<span>© 2026 BORDZZ — Non-profit video production</span>'],
@@ -154,7 +179,9 @@ const said = [
 ].map((x) => x.trim()).filter(Boolean);
 const FRENCH = /[éèêàâçùûôîœ]|&nbsp;[:;?!]|\b(le|la|les|des|du|une|est|et|pour|nos|vous|avec|sur|aux|dans|par)\b/i;
 const OK = /^(Maël|Portrait of Maël|BORDZZ poster: .*Maël|BORDZZ is a non-profit.*Maël.*)$/;
-const left = [...new Set(said.filter((x) => FRENCH.test(x) && !OK.test(x)))];
+// Les noms propres (événements de la banderole) ne se traduisent pas
+const NAMES = /Les Ardentes|So La Lune/g;
+const left = [...new Set(said.filter((x) => FRENCH.test(x.replace(NAMES, '')) && !OK.test(x)))];
 if (left.length) fail(`Du français reste dans en.html — ajouter sa traduction dans tools/build-en.mjs :\n  ${left.join('\n  ')}`);
 
 writeFileSync(OUT, html);

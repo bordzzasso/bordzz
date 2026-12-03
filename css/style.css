@@ -1431,3 +1431,143 @@ html:not(.js) .sec__rule, .sec__head.is-in .sec__rule { transform: none; }
 @media (max-width: 640px) {
   .player__mid .player__share { display: none; }
 }
+
+/* ==========================================================================
+   Banderole « On a filmé » (entre l'équipe et les projets)
+   ========================================================================== */
+.strip--events {
+  background: var(--paper-3);
+  color: var(--ink);
+  border-block: 1px solid var(--ink);
+  box-shadow: none;
+}
+.strip--events .strip__group {
+  padding: 18px 14px;
+  background:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='22' height='7'%3E%3Crect x='5' width='12' height='7' rx='2' fill='%23111111'/%3E%3C/svg%3E") repeat-x left 4px / 22px 7px,
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='22' height='7'%3E%3Crect x='5' width='12' height='7' rx='2' fill='%23111111'/%3E%3C/svg%3E") repeat-x left calc(100% - 4px) / 22px 7px;
+}
+.strip--events .strip__item { font-size: clamp(1.3rem, 3vw, 2.6rem); }
+.strip--events .strip__z { width: clamp(22px, 2.6vw, 36px); color: var(--rec); }
+.strip__label {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+/* ==========================================================================
+   Formulaire « Demander un devis » (section Contact)
+   ========================================================================== */
+.qform {
+  margin-top: clamp(36px, 5vw, 56px);
+  padding-top: 22px;
+  border-top: 1px solid var(--ink);
+}
+.qform__title {
+  margin: 0;
+  font-size: clamp(1.1rem, 1.8vw, 1.5rem);
+  text-transform: uppercase;
+  letter-spacing: -0.01em;
+}
+.qform__note { margin: 6px 0 18px; font-size: 12px; opacity: 0.75; }
+.qform__grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 16px;
+}
+.qform__field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.qform__field--wide { grid-column: 1 / -1; }
+.qform__field > span {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.qform input, .qform select, .qform textarea {
+  width: 100%;
+  padding: 11px 12px;
+  border: 1px solid var(--line-d);
+  border-radius: 0;
+  background: rgba(236, 236, 232, 0.55);
+  color: var(--ink);
+  font: inherit;
+  font-size: 14px;
+  line-height: 1.4;
+  appearance: none;
+  transition: border-color 0.2s, background 0.2s;
+}
+.qform select {
+  padding-right: 34px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M0 0h10L5 6z' fill='%23111111'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 12px center;
+}
+.qform textarea { resize: vertical; min-height: 110px; }
+.qform input::placeholder, .qform textarea::placeholder { color: rgba(17, 17, 17, 0.45); }
+.qform input:focus, .qform select:focus, .qform textarea:focus { outline: none; border-color: var(--ink); background: #ecece8; }
+.qform [aria-invalid="true"] { border-color: var(--rec); }
+.qform__trap { position: absolute; left: -9999px; width: 1px; height: 1px; overflow: hidden; }
+.qform__foot { display: flex; align-items: center; flex-wrap: wrap; gap: 14px 20px; margin-top: 18px; }
+.qform .btn::before { background: var(--ink); }
+.qform .btn:hover, .qform .btn:focus-visible { color: var(--paper-3); }
+.qform .btn[disabled] { opacity: 0.5; pointer-events: none; }
+.qform__status { margin: 0; font-size: 12px; max-width: 40ch; }
+.qform__status.is-ok { font-weight: 700; }
+.qform__status.is-err { color: #b3200b; }
+@media (max-width: 640px) {
+  .qform__grid { grid-template-columns: 1fr; }
+}
+
+/* ==========================================================================
+   Lecteur : le contexte du projet, et l'écran de fin
+   ========================================================================== */
+.player__about {
+  max-width: 78ch;
+  margin: -4px auto 0;
+  font-size: 12px;
+  line-height: 1.55;
+  text-align: center;
+  opacity: 0.82;
+}
+.player.has-about .player__screen { max-width: calc((100dvh - 240px) * 16 / 9); }
+.player.has-about.has-reel .player__screen { max-width: calc((100dvh - 380px) * 16 / 9); }
+.endcard {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding: 24px;
+  background: rgba(10, 10, 10, 0.86);
+  text-align: center;
+  animation: crt 0.45s var(--ease);
+}
+.endcard[hidden] { display: none; }
+.endcard__k { font-size: 11px; letter-spacing: 0.1em; text-transform: uppercase; opacity: 0.7; }
+.endcard__next {
+  max-width: 90%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--paper-3);
+  font: inherit;
+  font-size: clamp(1.2rem, 3vw, 2.4rem);
+  font-weight: 700;
+  text-transform: uppercase;
+  line-height: 1.05;
+  cursor: pointer;
+}
+.endcard__next:hover, .endcard__next:focus-visible { color: var(--rec); }
+.endcard__row { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin-top: 6px; }
+.endcard .chip { color: var(--paper-3); border-color: var(--line-l); }
+.endcard .chip:hover { background: var(--paper-3); color: var(--ink); }
+@media (max-width: 640px) {
+  .player__about { font-size: 11px; }
+  .endcard { gap: 6px; padding: 8px; }
+  .endcard__k { font-size: 9px; }
+  .endcard__next { font-size: 1rem; }
+  .endcard__row { gap: 6px; margin-top: 2px; }
+  .endcard .chip { padding: 5px 8px; font-size: 9px; }
+}
