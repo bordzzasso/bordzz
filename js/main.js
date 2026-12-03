@@ -873,7 +873,7 @@
       if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(val('email'))) return bad('email', tr('Cette adresse mail n\'a pas l\'air valide.', 'This email address doesn\'t look right.'));
       if (val('message').length < 10) return bad('message', tr('Dites-nous en un peu plus sur votre projet.', 'Tell us a little more about your project.'));
       const cfg = (window.BZ_CONFIG && window.BZ_CONFIG.espace) || {};
-      const mail = (window.BZ_CONFIG && window.BZ_CONFIG.email) || 'bordzz.asso@gmail.com';
+      const mail = (window.BZ_CONFIG && window.BZ_CONFIG.email) || 'contact@bordzz.fr';
       btn.disabled = true;
       say(tr('Envoi…', 'Sending…'));
       try {

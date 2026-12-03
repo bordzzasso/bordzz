@@ -5,7 +5,7 @@
    ========================================================================== */
 window.BZ_CONFIG = {
   // Adresse de contact de l'association
-  email: 'bordzz.asso@gmail.com',
+  email: 'contact@bordzz.fr',
 
   // Statistiques (GoatCounter : sans cookies, pas de bandeau à afficher)
   stats: { goatcounter: 'bordzz' },
