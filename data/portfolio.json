@@ -14,7 +14,9 @@
           "src": "assets/video/projects/les-ardentes.mp4",
           "poster": null
         }
-      ]
+      ],
+      "about": "Tourné pour un média : l'aftermovie du festival Les Ardentes, à Liège.",
+      "about_en": "Shot for a media outlet: the Les Ardentes festival aftermovie, in Liège."
     },
     {
       "id": "pagaille",
@@ -34,7 +36,9 @@
           "src": "assets/video/projects/pagaille/version-courte.mp4",
           "poster": "assets/img/projects/pagaille/version-courte.jpg"
         }
-      ]
+      ],
+      "about": "Pour le Pagaille Festival, l'aftermovie officiel, et pour un média.",
+      "about_en": "For Pagaille Festival, the official aftermovie, and for a media outlet."
     },
     {
       "id": "so-la-lune",
@@ -49,7 +53,9 @@
           "src": "assets/video/projects/so-la-lune.mp4",
           "poster": null
         }
-      ]
+      ],
+      "about": "Un projet de l'association : le concert de So La Lune, filmé par BORDZZ.",
+      "about_en": "A BORDZZ project: So La Lune live, filmed by the collective."
     },
     {
       "id": "the-weeknd",
@@ -111,7 +117,9 @@
           "src": "assets/video/projects/63kluf/63kluf.mp4",
           "poster": null
         }
-      ]
+      ],
+      "about": "Un projet de l'association : le concert de 63KLUF, filmé par BORDZZ.",
+      "about_en": "A BORDZZ project: 63KLUF live, filmed by the collective."
     }
   ]
 }

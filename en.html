@@ -39,7 +39,7 @@
   <link rel="icon" href="assets/logo/favicon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <link rel="stylesheet" href="assets/fonts/martian-mono.css">
-  <link rel="stylesheet" href="css/style.css?v=2026-12-03">
+  <link rel="stylesheet" href="css/style.css?v=2026-12-03b">
 
   <script>
     // Intro (compte à rebours) : une seule fois par session, jamais si l'utilisateur limite les animations,
@@ -50,7 +50,7 @@
     if (/^#p=/.test(location.hash)) document.documentElement.classList.add('intro-seen');
   </script>
   <script src="js/config.js?v=2026-11-30" defer></script>
-  <script src="js/main.js?v=2026-12-03" defer></script>
+  <script src="js/main.js?v=2026-12-03b" defer></script>
   <script src="js/stats.js?v=2026-12-03" defer></script>
 </head>
 <body>
@@ -285,7 +285,7 @@
     <!-- Banner: where we have filmed -->
     <div class="strip strip--events" data-tone="light">
       <p class="sr-only">We have filmed: Les Ardentes, Pagaille Festival, Allianz Riviera, So La Lune, 63KLUF.</p>
-      <div class="strip__track" data-marquee="1" aria-hidden="true">
+      <div class="strip__track" data-marquee="1" data-speed="2.2" aria-hidden="true">
         <div class="strip__group">
           <span class="strip__label">[We filmed]</span>
           <span class="strip__item">Les Ardentes</span><svg class="strip__z"><use href="#bz-z"/></svg>
@@ -341,6 +341,7 @@
             <span class="project__cat">Aftermovie</span>
             <span class="project__year">2026</span>
           </a>
+          <p class="project__about" hidden>Shot for a media outlet: the Les Ardentes festival aftermovie, in Liège.</p>
         </li>
         <li class="project" data-category="aftermovie" data-reveal>
           <a class="project__link" href="assets/video/projects/pagaille/aftermovie.mp4" data-cursor="Play">
@@ -354,6 +355,7 @@
             <li><a href="assets/video/projects/pagaille/aftermovie.mp4" data-poster="assets/img/projects/pagaille/aftermovie.jpg">Aftermovie</a></li>
             <li><a href="assets/video/projects/pagaille/version-courte.mp4" data-poster="assets/img/projects/pagaille/version-courte.jpg">Version courte</a></li>
           </ol>
+          <p class="project__about" hidden>For Pagaille Festival, the official aftermovie, and for a media outlet.</p>
         </li>
         <li class="project" data-category="concert" data-reveal>
           <a class="project__link" href="assets/video/projects/so-la-lune.mp4" data-cursor="Play">
@@ -363,6 +365,7 @@
             <span class="project__cat">Concert</span>
             <span class="project__year">2026</span>
           </a>
+          <p class="project__about" hidden>A BORDZZ project: So La Lune live, filmed by the collective.</p>
         </li>
         <li class="project" data-category="concert" data-reveal>
           <a class="project__link" href="assets/video/projects/the-weeknd/aftermovie.mp4" data-cursor="Play">
@@ -391,6 +394,7 @@
             <span class="project__cat">Concert</span>
             <span class="project__year">2026</span>
           </a>
+          <p class="project__about" hidden>A BORDZZ project: 63KLUF live, filmed by the collective.</p>
         </li>
         <!-- portfolio:end -->
       </ul>

@@ -932,6 +932,9 @@ html:not(.js) .sec__rule, .sec__head.is-in .sec__rule { transform: none; }
   to   { clip-path: inset(0 0 0 0); }
 }
 .player::backdrop { background: #000; }
+/* Lecteur ouvert : la molette et le doigt ne font plus défiler la page derrière */
+html.player-open { overflow: hidden; scrollbar-gutter: stable; }
+.player { overscroll-behavior: contain; }
 .player__bar {
   display: flex;
   align-items: center;

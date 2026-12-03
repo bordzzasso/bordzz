@@ -265,6 +265,7 @@
     track,
     group: track.firstElementChild,
     dir: Number(track.dataset.marquee) || -1,
+    speed: Number(track.dataset.speed) || 1,
     x: 0,
     w: 0,
   }));
@@ -1084,7 +1085,7 @@
       const speed = 42 + Math.min(Math.abs(vel) * 0.3, 1200);
       marquees.forEach((m) => {
         if (!m.w) return;
-        m.x += m.dir * scrollDir * speed * (dt / 1000);
+        m.x += m.dir * scrollDir * speed * m.speed * (dt / 1000);
         if (m.x <= -m.w) m.x += m.w;
         else if (m.x > 0) m.x -= m.w;
         m.track.style.transform = `translate3d(${m.x.toFixed(2)}px,0,0) skewX(${skew.toFixed(2)}deg)`;
