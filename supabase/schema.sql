@@ -2583,6 +2583,66 @@ begin
 end $$;
 
 -- --------------------------------------------------------------------------
+-- BILAN D'ACTIVITÉ (équipe) : l'écran espace/?bilan calcule tout à partir des
+-- devis, factures et projets. Ici : les prestations faites avant l'outil (ou
+-- en dehors), les textes du bilan, et les visites du site entre deux dates.
+-- --------------------------------------------------------------------------
+create table if not exists public.activity_entries (
+  id uuid primary key default gen_random_uuid(),
+  day date not null,
+  client text not null default '' check (length(client) <= 200),
+  title text not null default '' check (length(title) <= 200),
+  place text not null default '' check (length(place) <= 200),
+  amount numeric(12, 2) not null default 0 check (amount between 0 and 10000000),
+  offered numeric(12, 2) not null default 0 check (offered between 0 and 10000000),
+  hours numeric(8, 2) not null default 0 check (hours between 0 and 100000),
+  paid boolean not null default true,
+  note text not null default '' check (length(note) <= 1000),
+  created_by text not null default '',
+  created_at timestamptz not null default now(),
+  check (length(client) + length(title) > 0)
+);
+alter table public.activity_entries enable row level security;
+revoke all on public.activity_entries from anon, authenticated;
+grant select, insert, update, delete on public.activity_entries to authenticated;
+drop policy if exists activity_entries_team on public.activity_entries;
+create policy activity_entries_team on public.activity_entries for all to authenticated using (public.is_team()) with check (public.is_team());
+
+-- Les textes du bilan (faits marquants, perspectives), un jeu par période « AAAA-MM-JJ_AAAA-MM-JJ »
+create table if not exists public.activity_notes (
+  period text primary key check (period ~ '^\d{4}-\d{2}-\d{2}_\d{4}-\d{2}-\d{2}$'),
+  highlights text not null default '' check (length(highlights) <= 6000),
+  outlook text not null default '' check (length(outlook) <= 6000),
+  updated_by text not null default '',
+  updated_at timestamptz not null default now()
+);
+alter table public.activity_notes enable row level security;
+revoke all on public.activity_notes from anon, authenticated;
+grant select, insert, update, delete on public.activity_notes to authenticated;
+drop policy if exists activity_notes_team on public.activity_notes;
+create policy activity_notes_team on public.activity_notes for all to authenticated using (public.is_team()) with check (public.is_team());
+
+-- Les visites du site entre deux dates (incluses), pour le bilan
+create or replace function public.site_stats_range(p_from date, p_to date) returns jsonb
+language plpgsql security definer set search_path = public, extensions as $$
+declare
+  q text;
+begin
+  if not public.is_team() then raise exception 'Réservé à l''équipe BORDZZ.'; end if;
+  if p_from is null or p_to is null or p_to < p_from then raise exception 'Période invalide.'; end if;
+  if p_to - p_from > 800 then raise exception 'Période trop longue (deux ans au plus).'; end if;
+  q := '?start=' || to_char(p_from, 'YYYY-MM-DD') || 'T00:00:00Z'
+    || '&end=' || to_char(least(p_to + 1, (now() at time zone 'UTC')::date + 1), 'YYYY-MM-DD') || 'T00:00:00Z';
+  return jsonb_build_object(
+    'from', p_from, 'to', p_to,
+    'hits', public._gc_get('/stats/hits' || q || '&limit=100'),
+    'refs', public._gc_get('/stats/toprefs' || q || '&limit=12')
+  );
+end $$;
+revoke execute on function public.site_stats_range(date, date) from public, anon;
+grant execute on function public.site_stats_range(date, date) to authenticated;
+
+-- --------------------------------------------------------------------------
 -- À FAIRE UNE FOIS : ajouter l'équipe BORDZZ (remplacer par les vrais emails)
 -- --------------------------------------------------------------------------
 -- insert into public.team (email, name) values

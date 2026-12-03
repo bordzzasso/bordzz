@@ -1677,6 +1677,7 @@
     $('[data-pf-link]').hidden = !team;
     $('[data-stats-link]').hidden = !team;
     $('[data-dv-link]').hidden = !team;
+    $('[data-bl-link]').hidden = !team;
     if (!team) return;
     const codeInput = $('[data-new-code]');
     const newCode = () => {
@@ -4809,6 +4810,541 @@
     else setTab(['clients', 'catalog', 'pricing', 'settings'].includes(onglet) ? onglet : 'quotes', { push: false });
   }
 
+  /* ======================================================================
+     BILAN D'ACTIVITÉ (équipe) : pour l'assemblée générale et les demandes de
+     subvention. Tout est calculé ici à partir des devis, factures et projets ;
+     la base garde seulement les prestations ajoutées à la main (faites avant
+     l'outil, ou en dehors), les textes du bilan, et donne les visites du site.
+     ====================================================================== */
+  function blLive(sb) {
+    const q = async (p) => { const { data, error } = await p; if (error) throw error; return data; };
+    const missing = (e) => /schema cache|does not exist|could not find/i.test(String((e && (e.message || e.details)) || ''));
+    return {
+      async load() {
+        const [quotes, invoices, clients, projects, org] = await Promise.all([
+          q(sb.from('quotes').select('id,number,status,client_id,client,title,event_date,event_end,event_place,totals,sent_at,accepted_at,created_at')),
+          q(sb.from('invoices').select('id,quote_id,kind,net,issued_at,paid_at,cancelled_at')),
+          q(sb.from('clients').select('id,org,name,is_pro,created_at')),
+          q(sb.from('projects').select('id,title,client_name,created_at,approved_at,delivered_at')),
+          q(sb.from('org_settings').select('name,legal_form,address,siret,rna,ape,email,website').eq('id', 1).maybeSingle()),
+        ]);
+        // Les deux tables du bilan arrivent avec la mise à jour de schema.sql : sans elles, le bilan marche quand même
+        let entries = [];
+        let ready = true;
+        try { entries = await q(sb.from('activity_entries').select('*').order('day')); } catch (e) { if (missing(e)) ready = false; else throw e; }
+        return { quotes: quotes || [], invoices: invoices || [], clients: clients || [], projects: projects || [], org: org || {}, entries: entries || [], ready };
+      },
+      async visits(from, to) {
+        const r = await sb.rpc('site_stats_range', { p_from: from, p_to: to });
+        if (!r.error) return r.data;
+        if (!missing(r.error)) throw r.error;
+        // Base pas encore à jour : les N derniers jours (juste si la période finit aujourd'hui)
+        const days = Math.round((Date.now() - new Date(`${from}T00:00:00`).getTime()) / 86400000) + 1;
+        const r2 = await sb.rpc('site_stats', { p_days: Math.min(400, Math.max(1, days)) });
+        if (r2.error) throw r2.error;
+        return { ...r2.data, approx: true };
+      },
+      async notes(period) {
+        try { return await q(sb.from('activity_notes').select('*').eq('period', period).maybeSingle()); } catch (e) { if (missing(e)) return null; throw e; }
+      },
+      async saveNotes(period, patch) {
+        const cur = await q(sb.from('activity_notes').select('period').eq('period', period).maybeSingle());
+        if (cur) await q(sb.from('activity_notes').update(patch).eq('period', period).select().single());
+        else await q(sb.from('activity_notes').insert({ period, ...patch }).select().single());
+      },
+      addEntry: (row) => q(sb.from('activity_entries').insert(row).select().single()),
+      updateEntry: (id, row) => q(sb.from('activity_entries').update(row).eq('id', id).select().single()),
+      removeEntry: (id) => q(sb.from('activity_entries').delete().eq('id', id)),
+    };
+  }
+
+  // Essai sur l'ordinateur (127.0.0.1, ?bilan&mock) : une année inventée
+  function blMock() {
+    const Y = new Date().getFullYear();
+    const T = (o) => ({ gross: o.g, offered: o.o || 0, discount: 0, net: o.g - (o.o || 0), total: o.g - (o.o || 0), hours: o.h || 0 });
+    const quotes = [
+      { id: 'q1', number: `DEV-${Y}-001`, status: 'paid', client: { org: 'Wingrow Festival' }, client_id: 'c1', title: 'Couverture vidéo', event_date: `${Y}-09-11`, event_end: `${Y}-09-12`, event_place: 'Saint-Brieuc', totals: T({ g: 8160, o: 6160, h: 40 }), sent_at: `${Y}-06-02T10:00:00Z`, accepted_at: `${Y}-06-05T10:00:00Z` },
+      { id: 'q2', number: `DEV-${Y}-002`, status: 'invoiced', client: { org: 'Pagaille Festival' }, client_id: 'c2', title: 'Aftermovie', event_date: `${Y}-08-28`, event_place: 'Bordeaux', totals: T({ g: 2400, o: 400, h: 32 }), sent_at: `${Y}-05-10T10:00:00Z`, accepted_at: `${Y}-05-20T10:00:00Z` },
+      { id: 'q3', number: `DEV-${Y}-003`, status: 'accepted', client: { name: 'Léa Martin' }, client_id: 'c3', title: 'Clip « Nuit blanche »', event_date: `${Y}-11-15`, event_place: 'Rennes', totals: T({ g: 900, h: 18 }), sent_at: `${Y}-10-01T10:00:00Z`, accepted_at: `${Y}-10-04T10:00:00Z` },
+      { id: 'q4', number: `DEV-${Y}-004`, status: 'refused', client: { org: 'Club de rugby' }, title: 'Saison', totals: T({ g: 1500 }), sent_at: `${Y}-10-12T10:00:00Z` },
+      { id: 'q5', number: `DEV-${Y}-005`, status: 'sent', client: { org: 'Asso Ondes' }, title: 'Concert', totals: T({ g: 700 }), sent_at: `${Y}-11-25T10:00:00Z` },
+    ];
+    const invoices = [
+      { id: 'f1', quote_id: 'q1', kind: 'acompte', net: 600, issued_at: `${Y}-06-06T10:00:00Z`, paid_at: `${Y}-06-12T10:00:00Z` },
+      { id: 'f2', quote_id: 'q1', kind: 'solde', net: 1400, issued_at: `${Y}-09-15T10:00:00Z`, paid_at: `${Y}-10-02T10:00:00Z` },
+      { id: 'f3', quote_id: 'q2', kind: 'totale', net: 2000, issued_at: `${Y}-09-01T10:00:00Z`, paid_at: null },
+      { id: 'f4', quote_id: 'q3', kind: 'acompte', net: 270, issued_at: `${Y}-10-05T10:00:00Z`, paid_at: `${Y}-10-07T10:00:00Z` },
+    ];
+    const projects = [
+      { id: 'p1', title: 'Wingrow récaps', client_name: 'Wingrow Festival', created_at: `${Y}-09-11T10:00:00Z`, approved_at: `${Y}-09-14T10:00:00Z`, delivered_at: `${Y}-09-15T10:00:00Z` },
+      { id: 'p2', title: 'Pagaille aftermovie', client_name: 'Pagaille', created_at: `${Y}-08-30T10:00:00Z`, approved_at: `${Y}-09-20T10:00:00Z`, delivered_at: `${Y}-09-21T10:00:00Z` },
+      { id: 'p3', title: 'Nuit blanche', client_name: 'Léa Martin', created_at: `${Y}-11-16T10:00:00Z`, approved_at: null, delivered_at: null },
+    ];
+    let entries = [
+      { id: 'e1', day: `${Y}-03-14`, client: 'Les Ardentes', title: 'Aftermovie', place: 'Liège', amount: 0, offered: 1800, hours: 45, paid: true, note: '' },
+      { id: 'e2', day: `${Y}-07-04`, client: 'So La Lune', title: 'Captation concert', place: 'Bordeaux', amount: 450, offered: 0, hours: 12, paid: true, note: '' },
+    ];
+    const notes = {};
+    return {
+      async load() {
+        await pfWait(200);
+        return { quotes, invoices, clients: [{ id: 'c1', org: 'Wingrow Festival', is_pro: true, created_at: `${Y}-06-01T00:00:00Z` }, { id: 'c2', org: 'Pagaille Festival', is_pro: true }, { id: 'c3', name: 'Léa Martin', is_pro: false }], projects, org: { name: 'BORDZZ.', legal_form: 'Association loi 1901', address: '41 rue Lagrange, 33000 Bordeaux', siret: '132 835 489 00015', rna: 'W332037969', email: 'bordzz.asso@gmail.com', website: 'bordzz.fr' }, entries: entries.slice(), ready: true };
+      },
+      async visits(from, to) {
+        await pfWait(200);
+        const a = new Date(`${from}T00:00:00`);
+        const b = new Date(Math.min(new Date(`${to}T00:00:00`).getTime(), Date.now()));
+        const stats = [];
+        for (let d = new Date(a); d <= b; d.setDate(d.getDate() + 1)) stats.push({ day: d.toISOString().slice(0, 10), daily: 10 + (d.getDate() % 9) * 3 });
+        const total = stats.reduce((s, x) => s + x.daily, 0);
+        return { from, to, hits: { hits: [
+          { path: '/', event: false, count: Math.round(total * 0.8), stats },
+          { path: '/en', event: false, count: Math.round(total * 0.2), stats: [] },
+          { path: 'video-les-ardentes-aftermovie', event: true, count: 412 }, { path: 'video-pagaille-aftermovie', event: true, count: 268 },
+          { path: 'video-pagaille-aftermovie-vu-fin', event: true, count: 91 },
+          { path: 'contact-mail', event: true, count: 38 }, { path: 'contact-instagram', event: true, count: 64 }, { path: 'contact-copie', event: true, count: 12 },
+        ] }, refs: { stats: [{ name: '', count: Math.round(total * 0.4) }, { name: 'Instagram', count: Math.round(total * 0.35) }, { name: 'Google', count: Math.round(total * 0.15) }] } };
+      },
+      async notes(period) { await pfWait(50); return notes[period] || null; },
+      async saveNotes(period, patch) { await pfWait(100); notes[period] = { ...(notes[period] || {}), ...patch }; },
+      async addEntry(row) { const r = { id: `e${Date.now()}`, ...row }; entries.push(r); return r; },
+      async updateEntry(id, row) { entries = entries.map((e) => (e.id === id ? { ...e, ...row } : e)); return entries.find((e) => e.id === id); },
+      async removeEntry(id) { entries = entries.filter((e) => e.id !== id); },
+    };
+  }
+
+  const BL_DONE = ['accepted', 'invoiced', 'paid'];
+  const blPad = (n) => String(n).padStart(2, '0');
+  const blIso = (d) => `${d.getFullYear()}-${blPad(d.getMonth() + 1)}-${blPad(d.getDate())}`;
+  // Une date de la base (jour « 2026-09-11 » ou instant « 2026-09-11T08:00:00Z ») → jour local « AAAA-MM-JJ »
+  const blDay = (v) => {
+    if (!v) return '';
+    const s = String(v);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+    const d = new Date(s);
+    return Number.isNaN(d.getTime()) ? '' : blIso(d);
+  };
+  const blFmtDay = (d, opt = { day: 'numeric', month: 'long', year: 'numeric' }) => (d ? new Date(`${d}T12:00:00`).toLocaleDateString('fr-FR', opt) : '');
+  const blNum = (n) => Number(n || 0).toLocaleString('fr-FR', { maximumFractionDigits: 1 });
+  const blKey = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+
+  // Tous les chiffres du bilan, pour une période [from, to] (jours inclus)
+  function blCompute(D, from, to) {
+    const inP = (d) => !!d && d >= from && d <= to;
+    const byQuote = new Map();
+    D.invoices.forEach((f) => {
+      const r = byQuote.get(f.quote_id) || { billed: 0, paid: 0 };
+      r.billed += Number(f.net || 0);
+      if (f.kind !== 'avoir' && f.paid_at) r.paid += Number(f.net || 0);
+      byQuote.set(f.quote_id, r);
+    });
+    const clientName = (q) => (q.client && (q.client.org || q.client.name)) || '—';
+
+    // Les prestations : devis acceptés (date de l'événement, sinon de l'accord) + ajouts à la main
+    const all = [];
+    D.quotes.filter((q) => BL_DONE.includes(q.status)).forEach((q) => {
+      const t = q.totals || {};
+      const net = Number(t.net ?? t.total ?? 0);
+      const offered = Number(t.offered || 0);
+      const gross = Number(t.gross ?? (Number(t.subtotal ?? net) + offered));
+      const inv = byQuote.get(q.id) || { billed: 0, paid: 0 };
+      all.push({
+        day: blDay(q.event_date) || blDay(q.accepted_at), end: blDay(q.event_end), client: clientName(q), clientKey: q.client_id || blKey(clientName(q)),
+        title: q.title || q.number, place: q.event_place || '', gross, offered, discount: Number(t.discount || 0), net, hours: Number(t.hours || 0),
+        billed: inv.billed, paid: inv.paid, ref: q.number, manual: false,
+      });
+    });
+    D.entries.forEach((e) => {
+      const amount = Number(e.amount || 0);
+      all.push({
+        day: e.day, end: '', client: e.client || '—', clientKey: blKey(e.client || e.title), title: e.title || '—', place: e.place || '',
+        gross: amount + Number(e.offered || 0), offered: Number(e.offered || 0), discount: 0, net: amount, hours: Number(e.hours || 0),
+        billed: amount, paid: e.paid ? amount : 0, ref: 'Ajout', manual: true, entry: e,
+      });
+    });
+    all.sort((a, b) => (a.day || '').localeCompare(b.day || ''));
+    const jobs = all.filter((j) => inP(j.day));
+    const sum = (arr, k) => arr.reduce((s, x) => s + Number(x[k] || 0), 0);
+
+    // L'argent, au fil des factures (un avoir compte en négatif)
+    const manualIn = D.entries.filter((e) => inP(e.day));
+    const billed = D.invoices.filter((f) => inP(blDay(f.issued_at))).reduce((s, f) => s + Number(f.net || 0), 0) + sum(manualIn, 'amount');
+    const cashed = D.invoices.filter((f) => f.kind !== 'avoir' && inP(blDay(f.paid_at))).reduce((s, f) => s + Number(f.net || 0), 0)
+      + manualIn.filter((e) => e.paid).reduce((s, e) => s + Number(e.amount || 0), 0);
+    const due = D.invoices.filter((f) => f.kind !== 'avoir' && !f.paid_at && !f.cancelled_at && blDay(f.issued_at) && blDay(f.issued_at) <= to).reduce((s, f) => s + Number(f.net || 0), 0)
+      + manualIn.filter((e) => !e.paid).reduce((s, e) => s + Number(e.amount || 0), 0);
+
+    // Mois par mois (24 au plus)
+    const months = [];
+    const m0 = new Date(`${from}T12:00:00`);
+    for (let d = new Date(m0.getFullYear(), m0.getMonth(), 1); blIso(d) <= to && months.length < 24; d = new Date(d.getFullYear(), d.getMonth() + 1, 1)) {
+      months.push({ key: `${d.getFullYear()}-${blPad(d.getMonth() + 1)}`, label: d.toLocaleDateString('fr-FR', { month: 'short' }).replace('.', ''), year: d.getFullYear(), billed: 0, cashed: 0, jobs: 0 });
+    }
+    const mAt = (d) => months.find((m) => d && d.startsWith(m.key));
+    D.invoices.forEach((f) => {
+      const di = blDay(f.issued_at); if (inP(di) && mAt(di)) mAt(di).billed += Number(f.net || 0);
+      const dp = blDay(f.paid_at); if (f.kind !== 'avoir' && inP(dp) && mAt(dp)) mAt(dp).cashed += Number(f.net || 0);
+    });
+    manualIn.forEach((e) => { const m = mAt(e.day); if (m) { m.billed += Number(e.amount || 0); if (e.paid) m.cashed += Number(e.amount || 0); } });
+    jobs.forEach((j) => { const m = mAt(j.day); if (m) m.jobs += 1; });
+
+    // Clients : combien, lesquels, nouveaux (première prestation pendant la période)
+    const firstSeen = new Map();
+    all.forEach((j) => { if (j.day && (!firstSeen.has(j.clientKey) || j.day < firstSeen.get(j.clientKey))) firstSeen.set(j.clientKey, j.day); });
+    const clients = new Map();
+    jobs.forEach((j) => {
+      const c = clients.get(j.clientKey) || { name: j.client, jobs: 0, net: 0, offered: 0 };
+      c.jobs += 1; c.net += j.net; c.offered += j.offered;
+      clients.set(j.clientKey, c);
+    });
+    const newClients = [...clients.keys()].filter((k) => inP(firstSeen.get(k))).length;
+    const places = [...new Set(jobs.map((j) => j.place.trim()).filter(Boolean))];
+
+    // Devis envoyés pendant la période, et ce qu'ils sont devenus
+    const sent = D.quotes.filter((q) => inP(blDay(q.sent_at)));
+    const won = sent.filter((q) => BL_DONE.includes(q.status));
+    const lost = sent.filter((q) => ['refused', 'expired', 'cancelled'].includes(q.status));
+
+    // Heures : seulement les prestations où elles sont connues
+    const withH = jobs.filter((j) => j.hours > 0);
+    const hours = sum(withH, 'hours');
+
+    return {
+      from, to, jobs, months,
+      money: { billed, cashed, due },
+      value: { gross: sum(jobs, 'gross'), offered: sum(jobs, 'offered'), discount: sum(jobs, 'discount'), net: sum(jobs, 'net') },
+      hours, hourRate: hours ? sum(withH, 'net') / hours : null, hoursJobs: withH.length,
+      clients: [...clients.values()].sort((a, b) => b.net + b.offered - (a.net + a.offered) || a.name.localeCompare(b.name)), newClients, places,
+      quotes: { sent: sent.length, won: won.length, lost: lost.length, open: sent.length - won.length - lost.length },
+      videos: {
+        approved: D.projects.filter((p) => inP(blDay(p.approved_at))).length,
+        delivered: D.projects.filter((p) => inP(blDay(p.delivered_at))).length,
+        started: D.projects.filter((p) => inP(blDay(p.created_at))).length,
+      },
+      manual: jobs.filter((j) => j.manual).length,
+    };
+  }
+
+  // Les visites (format GoatCounter) → quelques chiffres simples
+  function blVisits(v) {
+    if (!v) return null;
+    const hits = (v.hits && v.hits.hits) || [];
+    const pages = hits.filter((h) => !h.event);
+    const ev = hits.filter((h) => h.event);
+    const n = (re) => ev.filter((h) => re.test(h.path)).reduce((s, h) => s + (h.count || 0), 0);
+    const refs = ((v.refs && v.refs.stats) || []).map((r) => ({ name: r.name || 'Accès direct (lien, favori, appli)', count: r.count || 0 })).filter((r) => r.count);
+    return {
+      visits: pages.reduce((s, h) => s + (h.count || 0), 0),
+      en: pages.filter((h) => /^\/en\b/.test(h.path)).reduce((s, h) => s + (h.count || 0), 0),
+      opened: n(/^video-(?!.*-vu-(25|50|75|fin)$)/),
+      finished: n(/^video-.*-vu-fin$/),
+      contacts: n(/^contact-/),
+      refs: refs.slice(0, 5),
+      approx: !!v.approx,
+    };
+  }
+
+  async function startBilan(api, me = {}) {
+    show('bilan');
+    document.title = 'Bilan d\'activité · BORDZZ';
+    const stateEl = $('[data-bl-state]');
+    const bar = $('[data-bl-bar]');
+    const sheet = $('[data-bl-sheet]');
+    const extra = $('[data-bl-extra]');
+    let D = null;
+    let V = null;
+    let vErr = '';
+    let notes = { highlights: '', outlook: '' };
+    let notesOk = true;
+    const today = blIso(new Date());
+    const Y = new Date().getFullYear();
+
+    // La période : ?bilan=2026, ?bilan=12mois ou ?bilan=2026-01-01_2026-06-30 (année civile en cours par défaut)
+    function parsePeriod(v) {
+      if (/^\d{4}$/.test(v || '')) return { from: `${v}-01-01`, to: `${v}-12-31`, key: v };
+      if (v === '12mois') { const d = new Date(); d.setFullYear(d.getFullYear() - 1); d.setDate(d.getDate() + 1); return { from: blIso(d), to: today, key: v }; }
+      const m = String(v || '').match(/^(\d{4}-\d{2}-\d{2})_(\d{4}-\d{2}-\d{2})$/);
+      if (m && m[1] <= m[2]) return { from: m[1], to: m[2], key: v };
+      return { from: `${Y}-01-01`, to: `${Y}-12-31`, key: String(Y) };
+    }
+    let P = parsePeriod(params.get('bilan'));
+    const periodId = () => `${P.from}_${P.to}`;
+    const periodLabel = () => {
+      if (/^\d{4}$/.test(P.key)) return `Année ${P.key}`;
+      const a = new Date(`${P.from}T12:00:00`); const b = new Date(`${P.to}T12:00:00`);
+      const sameY = a.getFullYear() === b.getFullYear();
+      return `Du ${a.toLocaleDateString('fr-FR', sameY ? { day: 'numeric', month: 'long' } : { day: 'numeric', month: 'long', year: 'numeric' })} au ${blFmtDay(P.to)}`;
+    };
+
+    function years() {
+      const set = new Set([Y]);
+      if (D) {
+        D.quotes.forEach((q) => [q.sent_at, q.accepted_at, q.event_date].forEach((d) => { const s = blDay(d); if (s) set.add(Number(s.slice(0, 4))); }));
+        D.invoices.forEach((f) => { const s = blDay(f.issued_at); if (s) set.add(Number(s.slice(0, 4))); });
+        D.entries.forEach((e) => { if (e.day) set.add(Number(e.day.slice(0, 4))); });
+      }
+      return [...set].filter((y) => y >= 2020 && y <= Y + 1).sort((a, b) => b - a);
+    }
+
+    function setPeriod(key, { push = true } = {}) {
+      P = parsePeriod(key);
+      if (push) history.replaceState(null, '', `?bilan=${encodeURIComponent(P.key)}`);
+      renderBar();
+      loadPeriod();
+    }
+
+    function renderBar() {
+      const fromIn = hx('input', { type: 'date', value: P.from, 'aria-label': 'Du' });
+      const toIn = hx('input', { type: 'date', value: P.to, 'aria-label': 'Au' });
+      const custom = () => { if (fromIn.value && toIn.value && fromIn.value <= toIn.value) setPeriod(`${fromIn.value}_${toIn.value}`); };
+      fromIn.addEventListener('change', custom);
+      toIn.addEventListener('change', custom);
+      put(bar,
+        hx('div', { class: 'bl__periods', role: 'group', 'aria-label': 'Période' },
+          years().map((y) => hx('button', { class: 'chip', type: 'button', 'aria-pressed': String(P.key === String(y)), onclick: () => setPeriod(String(y)), text: String(y) })),
+          hx('button', { class: 'chip', type: 'button', 'aria-pressed': String(P.key === '12mois'), onclick: () => setPeriod('12mois'), text: '12 derniers mois' }),
+          hx('span', { class: 'bl__dates' }, fromIn, hx('span', { text: '→' }), toIn)),
+        hx('div', { class: 'bl__acts' },
+          hx('button', { class: 'btn btn--ghost', type: 'button', onclick: exportCsv, text: 'Tableau (CSV)' }),
+          hx('button', { class: 'btn btn--rec', type: 'button', onclick: () => window.print(), text: 'Imprimer / PDF' })));
+    }
+
+    async function loadPeriod() {
+      if (!D) return;
+      const my = Symbol('p');
+      loadPeriod.cur = my;
+      render();
+      V = null; vErr = '';
+      const pid = periodId();
+      const [v, n] = await Promise.allSettled([api.visits(P.from, P.to), api.notes(pid)]);
+      if (loadPeriod.cur !== my) return;
+      if (v.status === 'fulfilled') V = blVisits(v.value); else vErr = fr(v.reason);
+      if (n.status === 'fulfilled') { notes = { highlights: (n.value && n.value.highlights) || '', outlook: (n.value && n.value.outlook) || '' }; notesOk = D.ready; } else { notesOk = false; }
+      render();
+    }
+
+    // ---------- La feuille ----------
+    const kpi = (label, value, sub, cls = '') => hx('div', { class: `bl__kpi ${cls}` },
+      hx('span', { class: 'bl__kpi-l', text: label }), hx('span', { class: 'bl__kpi-v', text: value }), sub ? hx('span', { class: 'bl__kpi-s', text: sub }) : null);
+    const sec = (title, ...kids) => hx('section', { class: 'bl__sec' }, hx('h2', { class: 'bl__h', text: title }), ...kids);
+
+    let saveT = 0;
+    function noteBox(key, title, hint) {
+      const ta = hx('textarea', { class: 'bl__ta', rows: '5', maxlength: '6000', placeholder: hint, 'aria-label': title });
+      ta.value = notes[key] || '';
+      const printed = hx('div', { class: 'bl__print-text', text: notes[key] || '' });
+      const status = hx('span', { class: 'bl__saved no-print', text: '' });
+      ta.addEventListener('input', () => {
+        notes[key] = ta.value;
+        printed.textContent = ta.value;
+        box.classList.toggle('is-empty', !ta.value.trim());
+        if (!notesOk) { status.textContent = 'Non enregistré : relancez supabase/schema.sql pour garder ces textes.'; return; }
+        status.textContent = '…';
+        clearTimeout(saveT);
+        const pid = periodId();
+        saveT = setTimeout(async () => {
+          try { await api.saveNotes(pid, { highlights: notes.highlights, outlook: notes.outlook, updated_by: me.name || me.email || '' }); status.textContent = 'Enregistré'; } catch (e) { status.textContent = fr(e); }
+        }, 900);
+      });
+      const box = sec(title, ta, printed, status);
+      box.classList.add('bl__notes');
+      box.classList.toggle('is-empty', !(notes[key] || '').trim());
+      return box;
+    }
+
+    function chart(C) {
+      const ms = C.months;
+      if (!ms.some((m) => m.billed || m.cashed)) return hx('p', { class: 'bl__empty', text: 'Aucune facture sur cette période.' });
+      const ns = 'http://www.w3.org/2000/svg';
+      const W = 760; const H = 190; const top = 14; const base = H - 22;
+      const max = Math.max(...ms.map((m) => Math.max(m.billed, m.cashed)), 1);
+      const slot = W / ms.length; const bw = Math.min(16, slot * 0.32);
+      const svg = document.createElementNS(ns, 'svg');
+      svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+      svg.setAttribute('class', 'bl__chart');
+      svg.setAttribute('role', 'img');
+      svg.setAttribute('aria-label', `Facturé et encaissé par mois : ${ms.map((m) => `${m.label} ${eur0(m.billed)} / ${eur0(m.cashed)}`).join(', ')}`);
+      const mk = (tag, attrs, text) => { const e = document.createElementNS(ns, tag); Object.entries(attrs).forEach(([k, v]) => e.setAttribute(k, String(v))); if (text) e.textContent = text; svg.append(e); return e; };
+      mk('line', { x1: 0, x2: W, y1: base, y2: base, class: 'bl__axis' });
+      ms.forEach((m, i) => {
+        const cx = slot * i + slot / 2;
+        const h1 = (Math.max(0, m.billed) / max) * (base - top);
+        const h2 = (Math.max(0, m.cashed) / max) * (base - top);
+        const b1 = mk('rect', { x: cx - bw - 1, y: base - h1, width: bw, height: h1, class: 'bl__b1' });
+        b1.append(Object.assign(document.createElementNS(ns, 'title'), { textContent: `${m.label} ${m.year} — facturé ${eur0(m.billed)}` }));
+        const b2 = mk('rect', { x: cx + 1, y: base - h2, width: bw, height: h2, class: 'bl__b2' });
+        b2.append(Object.assign(document.createElementNS(ns, 'title'), { textContent: `${m.label} ${m.year} — encaissé ${eur0(m.cashed)}` }));
+        mk('text', { x: cx, y: H - 6, 'text-anchor': 'middle', class: 'bl__ml' }, m.label);
+      });
+      mk('text', { x: 0, y: 10, class: 'bl__ml' }, `max ${eur0(max)}`);
+      return hx('figure', { class: 'bl__fig' }, svg,
+        hx('figcaption', { class: 'bl__legend' }, hx('span', { class: 'bl__k1', text: 'Facturé' }), hx('span', { class: 'bl__k2', text: 'Encaissé' })));
+    }
+
+    function render() {
+      const O = D.org || {};
+      const C = blCompute(D, P.from, P.to);
+      const pct = C.value.gross ? Math.round((C.value.offered / C.value.gross) * 100) : 0;
+      const sentence = C.jobs.length
+        ? `${periodLabel().replace(/^Année/, 'En')}, ${O.name ? O.name.replace(/\.$/, '') : 'BORDZZ'} a réalisé ${plural(C.jobs.length, 'prestation', 'prestations')} pour ${plural(C.clients.length, 'client', 'clients')}`
+          + `${C.places.length ? ` (${C.places.slice(0, 4).join(', ')}${C.places.length > 4 ? '…' : ''})` : ''}, pour une valeur totale de ${eur0(C.value.gross)}`
+          + `${C.value.offered ? `, dont ${eur0(C.value.offered)} offerts (${pct} %)` : ''}. L'association a facturé ${eur0(C.money.billed)} et encaissé ${eur0(C.money.cashed)} sur la période.`
+        : 'Aucune prestation enregistrée sur cette période. Ajoutez celles faites avant l\'outil plus bas (« Prestations ajoutées à la main »).';
+
+      const head = hx('header', { class: 'bl__head' },
+        hx('div', { class: 'bl__brand' }, hx('span', { class: 'bl__mark', 'aria-hidden': 'true' }),
+          hx('p', { class: 'bl__org' }, hx('b', { text: O.name || 'BORDZZ.' }), hx('br'), [O.legal_form, O.address].filter(Boolean).join(' · '), hx('br'),
+            [O.siret && `SIRET ${O.siret}`, O.rna && `RNA ${O.rna}`].filter(Boolean).join(' · '), hx('br'), [O.email, O.website].filter(Boolean).join(' · '))),
+        hx('div', { class: 'bl__kind' }, hx('p', { class: 'bl__type', text: 'Bilan d\'activité' }), hx('p', { class: 'bl__period', text: periodLabel() }),
+          hx('p', { class: 'bl__gen', text: `${P.from !== `${P.key}-01-01` ? `${blFmtDay(P.from)} – ${blFmtDay(P.to)} · ` : ''}établi le ${blFmtDay(today)}` })));
+
+      const kpis = hx('div', { class: 'bl__kpis' },
+        kpi('Prestations', String(C.jobs.length), C.manual ? `dont ${C.manual} ajoutée${C.manual > 1 ? 's' : ''} à la main` : `${plural(C.clients.length, 'client', 'clients')}`),
+        kpi('Valeur totale', eur0(C.value.gross), 'de tout le travail et du matériel'),
+        kpi('Offert', eur0(C.value.offered), C.value.gross ? `${pct} % de la valeur, donnés aux projets` : '—', C.value.offered ? 'is-gift' : ''),
+        kpi('Facturé', eur0(C.money.billed), 'hors taxes, avoirs déduits'),
+        kpi('Encaissé', eur0(C.money.cashed), C.money.due ? `${eur0(C.money.due)} encore à encaisser` : 'rien en attente'),
+        kpi('Heures de travail', C.hours ? `${blNum(C.hours)} h` : '—', C.hours ? `estimées, sur ${plural(C.hoursJobs, 'prestation', 'prestations')}` : 'pas d\'heures renseignées'),
+        kpi('Taux horaire réel', C.hourRate != null ? `${eur0(C.hourRate)}/h` : '—', C.hourRate != null ? 'part payante ÷ heures (offert exclu)' : 'il faut des heures dans les devis'),
+        kpi('Clients', String(C.clients.length), C.newClients ? `dont ${C.newClients} nouveau${C.newClients > 1 ? 'x' : ''}` : 'tous déjà venus avant'),
+        kpi('Devis envoyés', String(C.quotes.sent), C.quotes.sent ? `${plural(C.quotes.won, 'accepté', 'acceptés')} · ${plural(C.quotes.lost, 'refusé', 'refusés')} · ${C.quotes.open} en cours` : '—'),
+        kpi('Vidéos validées', String(C.videos.approved), `${plural(C.videos.delivered, 'livraison', 'livraisons')} · ${plural(C.videos.started, 'projet ouvert', 'projets ouverts')}`),
+        kpi('Visites du site', V ? blNum(V.visits) : '—', V ? `${V.en ? `dont ${blNum(V.en)} en anglais · ` : ''}${blNum(V.opened)} vidéos ouvertes` : (vErr ? 'indisponible' : 'chargement…')),
+        kpi('Contacts', V ? blNum(V.contacts) : '—', V ? 'clics sur le mail, l\'adresse, Instagram' : ''));
+
+      const totalRow = hx('tr', { class: 'bl__tot' }, hx('td', { colspan: '4', text: `Total · ${plural(C.jobs.length, 'prestation', 'prestations')}` }),
+        hx('td', { class: 'num', text: eur0(C.value.gross) }), hx('td', { class: 'num', text: C.value.offered ? eur0(C.value.offered) : '—' }),
+        hx('td', { class: 'num', text: eur0(C.value.net) }), hx('td', { text: '' }));
+      const state = (j) => {
+        if (j.manual) return j.net ? (j.paid >= j.net - 0.01 ? 'Payé' : 'À encaisser') : 'Offert';
+        if (!j.net) return 'Offert';
+        if (j.paid >= j.net - 0.01) return 'Payé';
+        if (j.billed > 0.01) return j.paid > 0.01 ? 'Acompte payé' : 'Facturé';
+        return 'À facturer';
+      };
+      const table = C.jobs.length ? hx('div', { class: 'bl__scroll' }, hx('table', { class: 'bl__table' },
+        hx('thead', {}, hx('tr', {}, ['Date', 'Client', 'Prestation', 'Lieu', 'Valeur', 'Offert', 'Payant', 'État'].map((t, i) => hx('th', { class: i >= 4 && i <= 6 ? 'num' : '', text: t })))),
+        hx('tbody', {}, C.jobs.map((j) => hx('tr', { class: j.manual ? 'is-manual' : '' },
+          hx('td', { class: 'nowrap', text: blFmtDay(j.day, { day: 'numeric', month: 'short' }) + (j.end && j.end !== j.day ? ` → ${blFmtDay(j.end, { day: 'numeric', month: 'short' })}` : '') }),
+          hx('td', { text: j.client }), hx('td', {}, j.title, j.manual ? hx('sup', { text: '*' }) : null), hx('td', { text: j.place }),
+          hx('td', { class: 'num', text: eur0(j.gross) }), hx('td', { class: `num${j.offered ? ' is-gift' : ''}`, text: j.offered ? eur0(j.offered) : '—' }),
+          hx('td', { class: 'num', text: eur0(j.net) }), hx('td', { class: 'bl__st', text: state(j) }))), totalRow)),
+      C.manual ? hx('p', { class: 'bl__fn', text: '* Prestation ajoutée à la main (faite avant l\'outil de devis, ou en dehors).' }) : null)
+        : hx('p', { class: 'bl__empty', text: 'Aucune prestation sur cette période.' });
+
+      const clientsList = C.clients.length ? hx('ol', { class: 'bl__list' }, C.clients.slice(0, 12).map((c) => hx('li', {},
+        hx('b', { text: c.name }), hx('span', { text: [plural(c.jobs, 'prestation', 'prestations'), c.net ? eur0(c.net) : '', c.offered ? `${eur0(c.offered)} offerts` : ''].filter(Boolean).join(' · ') }))))
+        : hx('p', { class: 'bl__empty', text: 'Aucun client sur cette période.' });
+
+      const site = V ? hx('div', { class: 'bl__site' },
+        hx('p', {}, `${blNum(V.visits)} visites sur bordzz.fr${V.en ? ` (dont ${blNum(V.en)} sur la version anglaise)` : ''}, ${blNum(V.opened)} vidéos ouvertes${V.finished ? `, ${blNum(V.finished)} regardées jusqu'au bout` : ''}, ${blNum(V.contacts)} prises de contact depuis le site.`),
+        V.refs.length ? hx('p', { class: 'bl__muted' }, `D'où viennent les visiteurs : ${V.refs.map((r) => `${r.name} (${blNum(r.count)})`).join(', ')}.`) : null,
+        V.approx ? hx('p', { class: 'bl__muted no-print', text: 'Base pas à jour : visites des derniers jours jusqu\'à aujourd\'hui, pas exactement la période. Relancez supabase/schema.sql.' }) : null)
+        : hx('p', { class: 'bl__empty', text: vErr ? `Visites indisponibles : ${vErr}` : 'Chargement des visites…' });
+
+      put(sheet,
+        head,
+        hx('p', { class: 'bl__lede', text: sentence }),
+        kpis,
+        noteBox('highlights', 'Faits marquants', 'Ce que l\'AG doit retenir : les projets phares, les rencontres, le matériel acheté, les nouveaux membres… (s\'imprime tel quel ; laissé vide, la partie disparaît du PDF)'),
+        sec('Mois par mois', chart(C)),
+        sec('Les prestations', table),
+        hx('div', { class: 'bl__two' }, sec('Les clients', clientsList),
+          sec('Les lieux', C.places.length ? hx('p', { text: C.places.join(' · ') }) : hx('p', { class: 'bl__empty', text: 'Aucun lieu indiqué dans les devis.' }))),
+        sec('Le site et les vidéos', site),
+        noteBox('outlook', 'Perspectives', 'Les projets de l\'année prochaine, les besoins (matériel, subventions, bénévoles)…'),
+        hx('footer', { class: 'bl__foot' },
+          `Sources : devis et factures de l'espace BORDZZ (montants hors taxes ; « valeur totale » = prix avant ce qui est offert ; « offert » = lignes ou remises données au projet)`
+          + `${C.manual ? ', prestations ajoutées à la main' : ''}, projets de l'espace client, statistiques du site (GoatCounter, sans cookies). Heures : estimations saisies dans les devis.`));
+      renderExtra();
+    }
+
+    // ---------- Les prestations ajoutées à la main (pas imprimé) ----------
+    let editing = null;
+    function renderExtra() {
+      if (!D.ready) {
+        put(extra, hx('section', { class: 'bl__x' }, hx('h2', { class: 'bl__xh', text: 'Prestations ajoutées à la main' }),
+          hx('p', { class: 'bl__muted', text: 'Pour ajouter les prestations faites avant l\'outil de devis, relancez d\'abord supabase/schema.sql dans Supabase (SQL Editor).' })));
+        return;
+      }
+      const list = D.entries.slice().sort((a, b) => (b.day || '').localeCompare(a.day || ''));
+      const row = (e) => hx('li', { class: 'bl__xrow' },
+        hx('span', { class: 'nowrap', text: blFmtDay(e.day, { day: 'numeric', month: 'short', year: 'numeric' }) }),
+        hx('b', { text: [e.client, e.title].filter(Boolean).join(' — ') }),
+        hx('span', { text: `${eur0(e.amount)}${Number(e.offered) ? ` + ${eur0(e.offered)} offerts` : ''}${Number(e.hours) ? ` · ${blNum(e.hours)} h` : ''}${e.paid ? '' : ' · à encaisser'}` }),
+        hx('span', { class: 'bl__xacts' },
+          hx('button', { class: 'link', type: 'button', onclick: () => { editing = e; renderExtra(); }, text: 'Modifier' }),
+          hx('button', { class: 'link', type: 'button', text: 'Retirer', onclick: async () => {
+            if (!window.confirm(`Retirer « ${[e.client, e.title].filter(Boolean).join(' — ')} » du bilan ?`)) return;
+            try { await api.removeEntry(e.id); D.entries = D.entries.filter((x) => x.id !== e.id); toast('Prestation retirée.', true); render(); } catch (err) { toast(fr(err)); }
+          } })));
+      const e0 = editing || {};
+      const f = (label, input) => hx('label', { class: 'field' }, label, input);
+      const inp = {
+        day: hx('input', { type: 'date', required: true, value: e0.day || '' }),
+        client: hx('input', { type: 'text', maxlength: '200', value: e0.client || '', placeholder: 'Les Ardentes' }),
+        title: hx('input', { type: 'text', maxlength: '200', value: e0.title || '', placeholder: 'Aftermovie' }),
+        place: hx('input', { type: 'text', maxlength: '200', value: e0.place || '', placeholder: 'Liège' }),
+        amount: hx('input', { type: 'text', inputmode: 'decimal', value: e0.amount != null ? String(e0.amount).replace('.', ',') : '', placeholder: '0' }),
+        offered: hx('input', { type: 'text', inputmode: 'decimal', value: e0.offered != null && Number(e0.offered) ? String(e0.offered).replace('.', ',') : '', placeholder: '0' }),
+        hours: hx('input', { type: 'text', inputmode: 'decimal', value: e0.hours != null && Number(e0.hours) ? String(e0.hours).replace('.', ',') : '', placeholder: '0' }),
+        paid: hx('input', { type: 'checkbox' }),
+      };
+      inp.paid.checked = e0.paid !== false;
+      const numOf = (x) => { const v = dvNum(x.value); return v === null ? 0 : v; };
+      const form = hx('form', { class: 'bl__xform', onsubmit: async (ev) => {
+        ev.preventDefault();
+        const row = { day: inp.day.value, client: inp.client.value.trim(), title: inp.title.value.trim(), place: inp.place.value.trim(), amount: numOf(inp.amount), offered: numOf(inp.offered), hours: numOf(inp.hours), paid: inp.paid.checked };
+        if (!row.day) { toast('Indiquez la date.'); return; }
+        if (!row.client && !row.title) { toast('Indiquez au moins le client ou la prestation.'); return; }
+        if ([row.amount, row.offered, row.hours].some((x) => !Number.isFinite(x) || x < 0)) { toast('Montants et heures : des nombres positifs (ex. 450 ou 1 200,50).'); return; }
+        try {
+          if (editing) { const r = await api.updateEntry(editing.id, row); D.entries = D.entries.map((x) => (x.id === editing.id ? r : x)); toast('Prestation modifiée.', true); }
+          else { const r = await api.addEntry({ ...row, created_by: me.name || me.email || '' }); D.entries.push(r); toast('Prestation ajoutée au bilan.', true); }
+          editing = null;
+          renderBar();
+          render();
+        } catch (err) { toast(fr(err)); }
+      } },
+      hx('div', { class: 'bl__xgrid' },
+        f('Date', inp.day), f('Client', inp.client), f('Prestation', inp.title), f('Lieu', inp.place),
+        f('Montant payant (€ HT)', inp.amount), f('Valeur offerte (€)', inp.offered), f('Heures (estimées)', inp.hours),
+        hx('label', { class: 'bl__check' }, inp.paid, ' Déjà payé')),
+      hx('div', { class: 'bl__xbtns' },
+        hx('button', { class: 'btn', type: 'submit', text: editing ? 'Enregistrer la modification' : 'Ajouter au bilan' }),
+        editing ? hx('button', { class: 'link', type: 'button', onclick: () => { editing = null; renderExtra(); }, text: 'Annuler' }) : null));
+      put(extra, hx('section', { class: 'bl__x' },
+        hx('h2', { class: 'bl__xh', text: 'Prestations ajoutées à la main' }),
+        hx('p', { class: 'bl__muted', text: 'Les prestations faites avant l\'outil de devis (ou sans devis) : elles comptent dans le bilan de leur date. Ce qui passe par un devis accepté est déjà compté, inutile de l\'ajouter.' }),
+        form,
+        list.length ? hx('ol', { class: 'bl__xlist' }, list.map(row)) : null));
+    }
+
+    function exportCsv() {
+      if (!D) return;
+      const C = blCompute(D, P.from, P.to);
+      const cell = (v) => { const s = String(v ?? ''); return /[";\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+      const n2 = (x) => (Math.round(Number(x || 0) * 100) / 100).toFixed(2).replace('.', ',');
+      const lines = [['Date', 'Fin', 'Client', 'Prestation', 'Lieu', 'Référence', 'Valeur totale', 'Offert', 'Payant', 'Facturé', 'Encaissé', 'Heures'].join(';')]
+        .concat(C.jobs.map((j) => [j.day, j.end, j.client, j.title, j.place, j.manual ? 'ajout à la main' : j.ref, n2(j.gross), n2(j.offered), n2(j.net), n2(j.billed), n2(j.paid), n2(j.hours)].map(cell).join(';')));
+      const blob = new Blob([`﻿${lines.join('\r\n')}\r\n`], { type: 'text/csv;charset=utf-8' });
+      const a = hx('a', { href: URL.createObjectURL(blob), download: `bilan-bordzz-${P.from}_${P.to}.csv` });
+      document.body.append(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    }
+
+    stateEl.textContent = 'Chargement…';
+    try {
+      D = await api.load();
+    } catch (e) {
+      stateEl.textContent = fr(e);
+      return;
+    }
+    stateEl.textContent = D.ready ? '' : 'Base pas à jour : relancez supabase/schema.sql pour ajouter des prestations à la main et garder les textes.';
+    renderBar();
+    loadPeriod();
+  }
+
   async function boot() {
     // Essai du portfolio sur l'ordinateur, sans compte ni envoi
     if (params.has('portfolio') && params.has('mock') && /^(127\.0\.0\.1|localhost)$/.test(location.hostname)) {
@@ -4828,6 +5364,10 @@
     }
     if (params.has('stats') && params.has('mock') && /^(127\.0\.0\.1|localhost)$/.test(location.hostname)) {
       startStats(stMock());
+      return;
+    }
+    if (params.has('bilan') && params.has('mock') && /^(127\.0\.0\.1|localhost)$/.test(location.hostname)) {
+      startBilan(blMock(), { name: 'Alex' });
       return;
     }
     if (DEMO) {
@@ -4862,6 +5402,7 @@
     if (PID) startReview(liveAdapter(sb, PID, me));
     else if (params.has('portfolio') && me.role === 'team') startPortfolio(pfLive(sb));
     else if (params.has('stats') && me.role === 'team') startStats(stLive(sb));
+    else if (params.has('bilan') && me.role === 'team') startBilan(blLive(sb), me);
     else if (params.has('devis') && me.role === 'team') startDevis(dvLive(sb), params.get('devis'), me);
     else startHub(sb, me);
   }
