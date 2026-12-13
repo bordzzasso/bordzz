@@ -295,6 +295,12 @@
         if (!proj) throw new Error('Projet introuvable, ou vous n\'y avez pas accès.');
         const replies = must(reps);
         const members = must(mems);
+        // Équipe : le devis d'où vient le projet (lien depuis la page du projet)
+        let quote = null;
+        if (me.role === 'team') {
+          const qr = await sb.from('quotes').select('id,number').eq('project_id', pid).limit(1);
+          if (!qr.error && qr.data && qr.data.length) [quote] = qr.data;
+        }
         if (me.role === 'client') {
           const mine = members.find((m) => m.email === me.email);
           if (mine && mine.name) me.name = mine.name;
@@ -313,6 +319,7 @@
             replies: replies.filter((r) => r.comment_id === c.id).map((r) => ({ who: r.author_name, role: r.role, text: r.body, at: r.created_at })),
           })),
           members,
+          quote,
         };
       },
       async addComment({ v, t, text, ink }) {
@@ -324,7 +331,7 @@
       async editComment(id, text) { must(await sb.from('comments').update({ body: text }).eq('id', id)); },
       async deleteComment(id) { must(await sb.from('comments').delete().eq('id', id)); },
       async sendRound(code) { return must(await sb.rpc('send_round', { p: pid, p_code: code })); },
-      async approve(code) { return must(await sb.rpc('approve_version', { p: pid, p_code: code })); },
+      async approve(code, v) { return must(await sb.rpc('approve_version', { p: pid, p_code: code, p_version: v })); },
       async reply(id, text) { must(await sb.from('replies').insert({ comment_id: id, body: text })); },
       async setResolved(id, val) { must(await sb.from('comments').update({ resolved: val }).eq('id', id)); },
       async newVersion(video, note) { must(await sb.rpc('add_version', { p: pid, p_video: video, p_note: note })); },
@@ -393,6 +400,7 @@
 
     $('[data-demo]').hidden = !api.demo;
     $('[data-back]').hidden = api.demo;
+    if (api.me.role === 'team') $('[data-back]').href = '?projets';
     $$('[data-live-only]').forEach((b) => { b.hidden = api.demo; });
 
     /* ------------------------------ État dérivé ------------------------------ */
@@ -912,12 +920,13 @@
     });
     $('[data-approve]').addEventListener('click', async () => {
       const k = drafts().length;
+      const seen = latestN(); // la version annoncée dans la fenêtre : si une autre arrive entre-temps, la base refuse
       const done = await ask({
-        title: `Valider la V${latestN()} ?`,
-        text: `Vous validez la V${latestN()} comme version finale. On prépare les fichiers à télécharger.${k ? ` Vos ${plural(k, 'brouillon non envoyé', 'brouillons non envoyés')} seront effacés.` : ''}`,
+        title: `Valider la V${seen} ?`,
+        text: `Vous validez la V${seen} comme version finale. On prépare les fichiers à télécharger.${k ? ` Vos ${plural(k, 'brouillon non envoyé', 'brouillons non envoyés')} seront effacés.` : ''}`,
         ok: 'Valider la version',
         signed: true,
-        action: (code) => api.approve(code),
+        action: (code) => api.approve(code, seen),
       });
       if (done) { toast('Version validée. Merci !', true); refresh(); }
     });
@@ -1154,6 +1163,7 @@
     }
     $('[data-settings]').addEventListener('click', () => { renderMembers(); renderMailLog(); sDlg.showModal(); });
     $('[data-member-add]').addEventListener('click', async () => {
+      if (api.demo) { toast('Pas d\'invitation dans la démo.'); return; }
       const email = $('[data-member-email]').value.trim().toLowerCase();
       const name = $('[data-member-name]').value.trim();
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) { toast('Email invalide.'); return; }
@@ -1172,11 +1182,12 @@
       const typed = window.prompt(`Supprimer « ${S.title} » avec ses versions, ses commentaires et ses tours ? C'est définitif (les vidéos restent sur Bunny).\n\nTapez SUPPRIMER pour confirmer.`);
       if (typed === null) return;
       if (typed.trim().toUpperCase() !== 'SUPPRIMER') { toast('Rien n\'a été supprimé.'); return; }
-      if (await act(() => api.deleteProject())) location.href = './';
+      if (await act(() => api.deleteProject())) location.href = '?projets';
     });
     $('[data-code-set]').addEventListener('click', async () => {
+      if (api.demo) { toast('Le code ne change pas dans la démo.'); return; }
       const code = $('[data-code-new]').value.trim();
-      if (code.length < 4) { toast('Le code doit faire au moins 4 caractères.'); return; }
+      if (code.length < 6) { toast('Le code doit faire au moins 6 caractères.'); return; }
       if (await act(() => api.setCode(code), 'Code changé. Pensez à le donner au client.')) $('[data-code-new]').value = '';
     });
 
@@ -1285,7 +1296,7 @@
         const a = el('a', 'btn btn--rec', 'Télécharger les fichiers finaux');
         a.href = S.delivery.url;
         a.target = '_blank';
-        a.rel = 'noopener';
+        a.rel = 'noopener noreferrer';
         acts.append(a);
       } else if (s === 'approved') {
         const v = version(S.approved.v);
@@ -1354,14 +1365,54 @@
       if (!show) return;
       if (document.activeElement !== deliverUrl) deliverUrl.value = S.delivery ? S.delivery.url : '';
       $('[data-deliver-btn]').textContent = S.delivery ? 'Changer le lien et prévenir le client' : 'Livrer au client';
-      $('[data-deliver-note]').textContent = S.delivery
-        ? `Livré le ${day(S.delivery.at)} à ${hour(S.delivery.at)} : le client a reçu le lien par mail et le retrouve dans son espace.`
-        : 'Collez le lien des fichiers finaux (WeTransfer, Drive…) : le client le reçoit par mail et le retrouve dans son espace.';
+      $('[data-deliver-btn]').className = S.delivery ? 'btn btn--ghost' : 'btn btn--rec';
+    }
+
+    // Équipe : la carte « Prochaine étape », qui dit quoi faire maintenant sur ce projet
+    function renderNext() {
+      const l = latest();
+      const r = l ? roundOn(l.n) : null;
+      let title;
+      let text;
+      let tone = '';
+      if (S.approved && S.delivery) {
+        title = 'Projet livré';
+        text = `Le client a reçu le lien des fichiers finaux le ${day(S.delivery.at)} à ${hour(S.delivery.at)}, et le retrouve dans son espace.`;
+        tone = 'ok';
+      } else if (S.approved) {
+        title = `Livrer la V${S.approved.v}`;
+        text = 'Le client l\'a validée. Collez le lien des fichiers finaux (WeTransfer, Drive…) : il le reçoit par mail et le retrouve dans son espace.';
+        tone = 'wait';
+      } else if (!l) {
+        title = 'Mettre en ligne le premier montage';
+        text = `Le client (${plural(S.members.length, 'personne invitée', 'personnes invitées')}) reçoit un mail dès qu'il est en ligne.`;
+        tone = 'wait';
+      } else if (r) {
+        const open = ofVersion(l.n).filter((c) => c.role === 'client' && c.state === 'sent' && !c.resolved).length;
+        title = open ? `Traiter ${plural(open, 'retour', 'retours')}` : `Mettre en ligne la V${l.n + 1}`;
+        text = open
+          ? `Le client a envoyé son ${nth(r.n)} tour le ${day(r.at)}. Cochez « résolu » sur chaque retour une fois fait, puis mettez la V${l.n + 1} en ligne.`
+          : `Tous les retours du ${nth(r.n)} tour sont traités : il reste à mettre la V${l.n + 1} en ligne.`;
+        tone = 'wait';
+      } else {
+        const left = S.roundsAllowed - roundsUsed();
+        title = 'Au client de jouer';
+        text = `La V${l.n} est en ligne depuis le ${day(l.at)}. ${left > 0 ? `Il lui reste ${plural(left, 'tour', 'tours')} de retours sur ${S.roundsAllowed}, ou il valide.` : 'Ses tours de retours sont utilisés : il lui reste à valider.'} Rien à faire de votre côté.`;
+      }
+      $('[data-next]').dataset.tone = tone;
+      $('[data-next-title]').textContent = title;
+      $('[data-next-text]').textContent = text;
+      const nv = $('[data-new-version]');
+      nv.textContent = !l ? 'Mettre en ligne le premier montage' : `Mettre en ligne la V${l.n + 1}`;
+      nv.className = !l || (r && !S.approved) ? 'btn btn--rec' : 'btn btn--ghost';
+      const ql = $('[data-quote-link]');
+      ql.hidden = !S.quote;
+      if (S.quote) { ql.href = `?devis=${S.quote.id}`; ql.textContent = `Devis ${S.quote.number}`; }
     }
     deliverForm.addEventListener('submit', async (e) => {
       e.preventDefault();
       const url = deliverUrl.value.trim();
-      if (!/^https?:\/\/[^\s<>"]+$/i.test(url)) { toast('Collez le lien complet, qui commence par https://'); deliverUrl.focus(); return; }
+      if (!/^https:\/\/[^\s<>"]+$/i.test(url)) { toast('Collez le lien complet, qui commence par https://'); deliverUrl.focus(); return; }
       if (S.delivery && url === S.delivery.url && !window.confirm('C\'est le même lien : le renvoyer au client ?')) return;
       const done = await ask({
         title: 'Livrer au client ?',
@@ -1382,7 +1433,7 @@
       $('[data-foot-team]').hidden = client;
       $('[data-me]').textContent = `Compte : ${api.me.name} · ${api.me.email}`;
       $('[data-new-version]').textContent = latest() ? 'Mettre en ligne une nouvelle version' : 'Mettre en ligne le premier montage';
-      if (!client) { renderTeamRound(); return; }
+      if (!client) { renderTeamRound(); renderNext(); return; }
       const k = drafts().length;
       const n = roundsUsed() + 1;
       const send = $('[data-send]');
@@ -1672,39 +1723,334 @@
     }));
     $('[data-projects-empty]').hidden = projects.length > 0 || team;
 
+  }
+
+  /* ======================================================================
+     ESPACE ÉQUIPE : le menu (le même partout), « À faire », les projets,
+     les demandes reçues par le formulaire du site
+     ====================================================================== */
+  function mountNav(active, me) {
+    const nav = $('[data-tnav]');
+    nav.hidden = false;
+    document.body.classList.add('is-team');
+    $$('[data-tnav-item]', nav).forEach((a) => {
+      if (a.dataset.tnavItem === active) a.setAttribute('aria-current', 'page');
+      else a.removeAttribute('aria-current');
+    });
+    $('[data-tnav-me]', nav).textContent = (me && me.name) || '';
+  }
+  // Les pastilles du menu : ce qui attend l'équipe, et les demandes pas encore traitées
+  function navCounts(T) {
+    const set = (k, n) => {
+      const b = $(`[data-tnav-count="${k}"]`);
+      b.hidden = !n;
+      b.textContent = String(n);
+    };
+    set('today', teamTasks(T).todo.length);
+    set('demandes', T.requests.filter(rqOpen).length);
+  }
+
+  // Tout ce qu'il faut pour savoir où en est chaque chose (quelques lignes par projet, devis, facture)
+  async function teamLoad(sb) {
+    const q = async (p, soft) => {
+      const { data, error } = await p;
+      if (error) { if (soft) return []; throw new Error(fr(error)); }
+      return data || [];
+    };
+    const [projects, versions, rounds, quotes, invoices, requests] = await Promise.all([
+      q(sb.from('projects').select('id,title,client_name,rounds_allowed,approved_version,approved_at,delivered_at,created_at').order('created_at', { ascending: false })),
+      q(sb.from('versions').select('project_id,n,created_at')),
+      q(sb.from('rounds').select('project_id,n,version_n,sent_at').is('cancelled_at', null)),
+      q(sb.from('quotes').select('id,number,status,title,client,totals,sent_at,reminded_at,updated_at,accepted_at,created_at,messages,project_id,view_count'), true),
+      q(sb.from('invoices').select('id,number,quote_id,kind,total,due,paid_at,cancelled_at'), true),
+      q(sb.from('contact_requests').select('*').order('at', { ascending: false }).limit(300), true),
+    ]);
+    return { projects, versions, rounds, quotes, invoices, requests };
+  }
+
+  const RQ_KIND = { aftermovie: 'Aftermovie', clip: 'Clip', festival: 'Festival', concert: 'Concert', sport: 'Sport', autre: 'Autre' };
+  const rqOpen = (r) => !r.handled_at;
+  const excerpt = (t, n = 140) => { const x = String(t || '').replace(/\s+/g, ' ').trim(); return x.length > n ? `${x.slice(0, n - 1)}…` : x; };
+
+  // Où en est un projet, et à qui de jouer
+  function projState(p, T) {
+    const vers = T.versions.filter((v) => v.project_id === p.id);
+    const lastV = vers.reduce((m, v) => (!m || v.n > m.n ? v : m), null);
+    const last = lastV ? lastV.n : 0;
+    const rs = T.rounds.filter((r) => r.project_id === p.id);
+    const round = rs.find((r) => r.version_n === last) || null;
+    const base = { last, lastV, round, used: rs.length };
+    if (p.approved_version && p.delivered_at) return { ...base, stage: 'done', label: `V${p.approved_version} livrée le ${day(p.delivered_at)}`, tone: 'ok' };
+    if (p.approved_version) return { ...base, stage: 'deliver', label: `V${p.approved_version} validée · à livrer`, tone: 'wait' };
+    if (!last) return { ...base, stage: 'first', label: 'Premier montage à mettre en ligne', tone: 'wait' };
+    if (round) return { ...base, stage: 'feedback', label: `Retours reçus · V${last + 1} à préparer`, tone: 'wait' };
+    const left = p.rounds_allowed - rs.length;
+    return { ...base, stage: 'client', label: left > 0 ? `V${last} en ligne · ${plural(left, 'tour restant', 'tours restants')}` : `V${last} en ligne · à valider`, tone: '' };
+  }
+
+  // Ce qui attend l'équipe (todo), et ce qui attend les clients (wait)
+  function teamTasks(T) {
+    const todo = [];
+    const wait = [];
+    const who = (c) => (c && (c.org || c.name)) || 'Sans client';
+    const today = dvToday();
+    T.requests.filter(rqOpen).forEach((r) => todo.push({
+      tag: 'Demande', hot: true, at: r.at, href: `?demandes#d${r.id}`, cta: 'Répondre',
+      title: r.name, sub: [RQ_KIND[r.kind], r.event_date, r.place].filter(Boolean).join(' · '), text: excerpt(r.message),
+    }));
+    T.projects.forEach((p) => {
+      const s = projState(p, T);
+      const base = { tag: 'Projet', title: p.title, sub: p.client_name, href: `?p=${p.id}` };
+      if (s.stage === 'first') todo.push({ ...base, at: p.created_at, text: 'Aucune version en ligne : mettez le premier montage.', cta: 'Mettre en ligne' });
+      else if (s.stage === 'feedback') todo.push({ ...base, hot: true, at: s.round.sent_at, text: `Retours du ${nth(s.round.n)} tour reçus le ${day(s.round.sent_at)} : traitez-les, puis mettez la V${s.last + 1} en ligne.`, cta: 'Voir les retours' });
+      else if (s.stage === 'deliver') todo.push({ ...base, hot: true, at: p.approved_at, text: `V${p.approved_version} validée le ${day(p.approved_at)} : envoyez le lien des fichiers finaux.`, cta: 'Livrer' });
+      else if (s.stage === 'client') wait.push({ ...base, at: s.lastV.created_at, text: `V${s.last} en ligne depuis le ${day(s.lastV.created_at)} · ${plural(Math.max(0, p.rounds_allowed - s.used), 'tour restant', 'tours restants')}` });
+    });
+    T.quotes.forEach((q) => {
+      const base = { tag: 'Devis', title: `${q.number} · ${q.title || 'Sans titre'}`, sub: who(q.client), href: `?devis=${q.id}` };
+      const live = T.invoices.filter((i) => i.quote_id === q.id && i.kind !== 'avoir' && !i.cancelled_at);
+      const asked = (q.messages || []).filter((m) => m.from === 'client').pop();
+      const pending = ['sent', 'viewed'].includes(q.status);
+      const total = eur0(q.totals && q.totals.total);
+      if (asked && ['sent', 'viewed', 'expired'].includes(q.status) && new Date(asked.at) > new Date(q.updated_at) - 1000) {
+        todo.push({ ...base, hot: true, at: asked.at, text: `Le client demande une modification : « ${excerpt(asked.text, 100)} »`, cta: 'Lire' });
+      } else if (pending && q.sent_at && Date.now() - new Date(q.sent_at) > 7 * 864e5 && (!q.reminded_at || Date.now() - new Date(q.reminded_at) > 7 * 864e5)) {
+        todo.push({ ...base, at: q.sent_at, text: `${total} · envoyé le ${day(q.sent_at)}, ${q.view_count ? `ouvert ${plural(q.view_count, 'fois', 'fois')}` : 'jamais ouvert'}, sans réponse.`, cta: 'Relancer' });
+      } else if (pending) {
+        wait.push({ ...base, at: q.sent_at, text: `${total} · envoyé le ${day(q.sent_at)} · ${q.view_count ? `vu ${plural(q.view_count, 'fois', 'fois')}` : 'pas encore ouvert'}` });
+      }
+      if (q.status === 'draft' && Date.now() - new Date(q.updated_at || q.created_at) > 864e5) {
+        todo.push({ ...base, soft: true, at: q.updated_at || q.created_at, text: `${total} · brouillon pas encore envoyé au client.`, cta: 'Reprendre' });
+      }
+      if (q.status === 'accepted') {
+        const proj = T.projects.find((x) => x.id === q.project_id);
+        if (!live.length) {
+          todo.push({ ...base, at: q.accepted_at, text: `${total} · accepté le ${day(q.accepted_at)} : ${Number(q.totals && q.totals.deposit) > 0 ? 'faites la facture d\'acompte' : 'faites la facture'}.`, cta: 'Facturer' });
+        } else if (live.some((i) => i.kind === 'acompte') && proj && proj.delivered_at) {
+          todo.push({ ...base, at: proj.delivered_at, text: `Projet livré le ${day(proj.delivered_at)} : faites la facture de solde.`, cta: 'Facturer' });
+        }
+      }
+      live.filter((i) => !i.paid_at && i.due && i.due < today).forEach((i) => todo.push({
+        ...base, tag: 'Facture', hot: true, at: i.due, title: `${i.number} · ${q.title || 'Sans titre'}`,
+        text: `${eur(i.total)} à recevoir depuis le ${dvDate(i.due)}.`, cta: 'Voir',
+      }));
+    });
+    todo.sort((a, b) => Number(!!b.hot) - Number(!!a.hot) || Number(!!a.soft) - Number(!!b.soft) || String(a.at).localeCompare(String(b.at)));
+    wait.sort((a, b) => String(a.at).localeCompare(String(b.at)));
+    return { todo, wait };
+  }
+
+  function taskRow(t) {
+    return hx('li', { class: `tdr${t.hot ? ' is-hot' : ''}${t.soft ? ' is-soft' : ''}` },
+      hx('span', { class: 'tdr__tag', text: t.tag }),
+      hx('a', { class: 'tdr__main', href: t.href },
+        hx('span', { class: 'tdr__title', text: t.title }),
+        t.sub ? hx('span', { class: 'tdr__sub', text: t.sub }) : null,
+        hx('span', { class: 'tdr__text', text: t.text })),
+      t.cta ? hx('a', { class: `btn ${t.hot ? 'btn--rec' : 'btn--ghost'} tdr__cta`, href: t.href, text: t.cta }) : hx('span', { class: 'tdr__go', 'aria-hidden': 'true', text: '→' }));
+  }
+
+  // Nouveau projet (fenêtre), depuis « À faire » ou « Projets »
+  function bindNewProject(sb) {
+    const dlg = $('[data-newp-dlg]');
     const form = $('[data-new-project]');
-    form.hidden = !team;
-    $('[data-pf-link]').hidden = !team;
-    $('[data-stats-link]').hidden = !team;
-    $('[data-dv-link]').hidden = !team;
-    $('[data-bl-link]').hidden = !team;
-    if (!team) return;
-    const codeInput = $('[data-new-code]');
+    const err = $('[data-newp-err]');
     const newCode = () => {
       const a = new Uint32Array(1);
       crypto.getRandomValues(a);
       return String(a[0] % 1000000).padStart(6, '0');
     };
-    codeInput.value = newCode();
-    form.addEventListener('submit', async (e) => {
+    $$('[data-newp-open]').forEach((b) => {
+      b.hidden = false;
+      b.onclick = () => {
+        form.reset();
+        $('[data-new-code]').value = newCode();
+        err.textContent = '';
+        dlg.showModal();
+        form.elements.title.focus();
+      };
+    });
+    if (form.dataset.bound) return;
+    form.dataset.bound = '1';
+    const ok = $('[data-newp-ok]');
+    // Entrée dans un champ : créer (et pas « Annuler », premier bouton du formulaire)
+    form.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && e.target.tagName === 'INPUT' && !e.isComposing) { e.preventDefault(); ok.click(); }
+    });
+    ok.addEventListener('click', async (e) => {
       e.preventDefault();
       const fd = new FormData(form);
+      const title = String(fd.get('title') || '').trim();
+      const client = String(fd.get('client') || '').trim();
+      const code = String(fd.get('code') || '').trim();
       const members = String(fd.get('members') || '').split(/\n+/).map((line) => {
         const [mail, ...rest] = line.split(/[,;]/);
         return { email: (mail || '').trim().toLowerCase(), name: rest.join(' ').trim() };
       }).filter((m) => m.email);
       const bad = members.find((m) => !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(m.email));
-      if (!members.length || bad) { toast(bad ? `Email invalide : ${bad.email}` : 'Ajoutez au moins un email du client.'); return; }
+      if (!title || !client) { err.textContent = 'Il faut un titre et un client.'; return; }
+      if (!members.length || bad) { err.textContent = bad ? `Email invalide : ${bad.email}` : 'Ajoutez au moins un email du client.'; return; }
+      if (code.length < 6) { err.textContent = 'Le code du projet fait au moins 6 caractères.'; return; }
+      ok.disabled = true;
       const { data, error } = await sb.rpc('create_project', {
-        p_title: String(fd.get('title')).trim(),
-        p_client: String(fd.get('client')).trim(),
-        p_rounds: Number(fd.get('rounds')),
-        p_code: String(fd.get('code')).trim(),
-        p_members: members,
+        p_title: title, p_client: client, p_rounds: Number(fd.get('rounds')), p_code: code, p_members: members,
       });
-      if (error) { toast(fr(error)); return; }
+      ok.disabled = false;
+      if (error) { err.textContent = fr(error); return; }
       location.href = `?p=${data}`;
     });
+  }
+
+  /* ---------- « À faire » : l'accueil de l'équipe ---------- */
+  async function startToday(sb, me) {
+    show('today');
+    document.title = 'À faire · Espace équipe BORDZZ';
+    const body = $('[data-td]');
+    $('[data-td-kicker]').textContent = new Date().toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' });
+    $('[data-td-title]').textContent = `${new Date().getHours() < 18 ? 'Bonjour' : 'Bonsoir'} ${me.name}`;
+    bindNewProject(sb);
+    let T;
+    try { T = await teamLoad(sb); } catch (e) { put(body, hx('p', { class: 'st__state', text: fr(e) })); return; }
+    navCounts(T);
+    const { todo, wait } = teamTasks(T);
+    const sum = (a, f) => a.reduce((x, y) => x + Number(f(y) || 0), 0);
+    const unpaid = T.invoices.filter((i) => i.kind !== 'avoir' && !i.cancelled_at && !i.paid_at);
+    const pendingQ = T.quotes.filter((q) => ['sent', 'viewed'].includes(q.status));
+    const running = T.projects.filter((p) => !p.delivered_at);
+    const tile = (l, v, s, href) => hx('a', { class: 'st__kpi td__kpi', href },
+      hx('span', { class: 'st__kpi-l', text: l }), hx('span', { class: 'st__kpi-v', text: v }), hx('span', { class: 'st__kpi-s', text: s }));
+    put(body,
+      hx('h2', { class: 'td__h' }, 'À faire ', hx('b', { text: String(todo.length) })),
+      todo.length
+        ? hx('ol', { class: 'tdl' }, todo.map(taskRow))
+        : hx('p', { class: 'td__empty', text: 'Rien à faire pour l\'instant : tout est à jour.' }),
+      wait.length ? [
+        hx('h2', { class: 'td__h' }, 'Chez les clients ', hx('b', { text: String(wait.length) })),
+        hx('p', { class: 'td__lead', text: 'Rien à faire de votre côté : ils regardent, commentent ou décident. Ça passe dans « À faire » dès qu\'ils répondent (ou au bout de 7 jours sans réponse pour un devis).' }),
+        hx('ol', { class: 'tdl tdl--wait' }, wait.map(taskRow)),
+      ] : null,
+      hx('div', { class: 'st__kpis td__kpis' },
+        tile('Projets en cours', String(running.length), plural(T.projects.length - running.length, 'projet livré', 'projets livrés'), '?projets'),
+        tile('Devis en attente', eur0(sum(pendingQ, (q) => q.totals && q.totals.total)), plural(pendingQ.length, 'devis envoyé', 'devis envoyés'), '?devis'),
+        tile('À encaisser', eur0(sum(unpaid, (i) => i.total)), plural(unpaid.length, 'facture', 'factures'), '?devis')));
+  }
+
+  /* ---------- Projets (équipe) : rangés par « à qui de jouer » ---------- */
+  async function startTeamProjects(sb, me) {
+    show('projects');
+    document.title = 'Projets · Espace équipe BORDZZ';
+    $('[data-hub-kicker]').textContent = 'Espace équipe';
+    $('[data-me-email]').hidden = true;
+    $('.me__out').hidden = true;
+    $('[data-projects]').hidden = true;
+    const box = $('[data-projects-team]');
+    box.hidden = false;
+    bindNewProject(sb);
+    let T;
+    try { T = await teamLoad(sb); } catch (e) { put(box, hx('p', { class: 'st__state', text: fr(e) })); return; }
+    navCounts(T);
+    const card = (p) => {
+      const s = projState(p, T);
+      const q = T.quotes.find((x) => x.project_id === p.id);
+      const meta = [s.last ? `V${s.last}` : 'aucune version', `${s.used} tour${s.used > 1 ? 's' : ''} sur ${p.rounds_allowed}`, q ? `devis ${q.number}` : '', `ouvert le ${day(p.created_at)}`];
+      return hx('li', {}, hx('a', { class: 'pcard', href: `?p=${p.id}` },
+        hx('span', {}, hx('span', { class: 'pcard__client', text: p.client_name }), hx('span', { class: 'pcard__title', text: p.title }),
+          hx('span', { class: 'pcard__meta', text: meta.filter(Boolean).join(' · ') })),
+        hx('span', { class: 'pcard__status', 'data-tone': s.tone, text: s.label }),
+        hx('span', { class: 'pcard__go', 'aria-hidden': 'true', text: '→' })));
+    };
+    const of = (stages) => T.projects.filter((p) => stages.includes(projState(p, T).stage));
+    const mine = of(['first', 'feedback', 'deliver']);
+    const theirs = of(['client']);
+    const done = of(['done']);
+    const head = (title, n) => hx('h2', { class: 'td__h' }, `${title} `, hx('b', { text: String(n) }));
+    put(box,
+      !T.projects.length ? hx('p', { class: 'td__empty', text: 'Pas encore de projet. Un devis accepté en crée un tout seul ; sinon, « Nouveau projet ».' }) : [
+        hx('section', { class: 'tp__group' }, head('À vous de jouer', mine.length),
+          hx('p', { class: 'td__lead', text: 'Mettre en ligne un montage, traiter des retours, livrer.' }),
+          mine.length ? hx('ol', { class: 'projects' }, mine.map(card)) : hx('p', { class: 'td__empty', text: 'Rien à faire sur les projets.' })),
+        hx('section', { class: 'tp__group' }, head('Chez le client', theirs.length),
+          hx('p', { class: 'td__lead', text: 'Le client regarde la dernière version : il commente ou il valide.' }),
+          theirs.length ? hx('ol', { class: 'projects' }, theirs.map(card)) : hx('p', { class: 'td__empty', text: 'Aucun projet chez un client en ce moment.' })),
+        done.length ? hx('details', { class: 'tp__group tp__done' },
+          hx('summary', {}, hx('span', { class: 'td__h' }, 'Livrés ', hx('b', { text: String(done.length) }))),
+          hx('ol', { class: 'projects' }, done.map(card))) : null,
+      ]);
+  }
+
+  /* ---------- Demandes reçues par le formulaire du site ---------- */
+  async function startRequests(sb, me) {
+    show('demandes');
+    document.title = 'Demandes du site · Espace équipe BORDZZ';
+    const body = $('[data-rq]');
+    let T;
+    try { T = await teamLoad(sb); } catch (e) { put(body, hx('p', { class: 'st__state', text: fr(e) })); return; }
+    navCounts(T);
+    // La colonne « traitée » arrive avec la mise à jour de schema.sql : sans elle, la page marche quand même
+    const ready = !T.requests.length || Object.hasOwn(T.requests[0], 'handled_at');
+    let filter = 'open';
+    const FILT = [['open', 'À traiter', rqOpen], ['done', 'Traitées', (r) => !rqOpen(r)], ['all', 'Toutes', () => true]];
+    async function mark(r, done) {
+      const patch = { handled_at: done ? new Date().toISOString() : null, handled_by: done ? me.name : null };
+      const { error } = await sb.from('contact_requests').update(patch).eq('id', r.id);
+      if (error) { toast(fr(error)); return false; }
+      Object.assign(r, patch);
+      navCounts(T);
+      render();
+      toast(done ? 'Demande marquée comme traitée.' : 'Demande remise à traiter.', true);
+      return true;
+    }
+    async function remove(r) {
+      if (!window.confirm(`Supprimer la demande de ${r.name} ? C'est définitif.`)) return;
+      const { error } = await sb.from('contact_requests').delete().eq('id', r.id);
+      if (error) { toast(fr(error)); return; }
+      T.requests = T.requests.filter((x) => x !== r);
+      navCounts(T);
+      render();
+    }
+    async function toQuote(r) {
+      try {
+        sessionStorage.setItem('bz-dv-prefill', JSON.stringify({
+          name: r.name, email: r.email, place: r.place, date: r.event_date, message: r.message,
+          title: r.kind && r.kind !== 'autre' ? RQ_KIND[r.kind] || '' : '',
+        }));
+      } catch (e) { /* rien */ }
+      if (ready && rqOpen(r)) await mark(r, true);
+      location.href = '?devis=nouveau';
+    }
+    function card(r) {
+      const meta = [RQ_KIND[r.kind] || r.kind, r.event_date ? `date : ${r.event_date}` : '', r.place ? `lieu : ${r.place}` : '', r.lang === 'en' ? 'écrite en anglais' : ''].filter(Boolean);
+      return hx('li', { class: `rqc${rqOpen(r) ? ' is-open' : ''}`, id: `d${r.id}` },
+        hx('div', { class: 'rqc__head' },
+          hx('b', { class: 'rqc__name', text: r.name }),
+          hx('a', { class: 'rqc__mail', href: `mailto:${r.email}`, text: r.email }),
+          hx('span', { class: 'rqc__at', text: `reçue le ${dvWhen(r.at)}` })),
+        meta.length ? hx('p', { class: 'rqc__meta', text: meta.join(' · ') }) : null,
+        hx('p', { class: 'rqc__msg', text: r.message }),
+        r.handled_at ? hx('p', { class: 'rqc__done', text: `✓ Traitée le ${dvWhen(r.handled_at)}${r.handled_by ? ` par ${r.handled_by}` : ''}` }) : null,
+        hx('div', { class: 'rqc__acts' },
+          hx('a', { class: `btn ${rqOpen(r) ? 'btn--rec' : 'btn--ghost'}`, href: `mailto:${r.email}?subject=${encodeURIComponent('BORDZZ · votre demande')}` }, 'Répondre par mail'),
+          hx('button', { class: 'btn btn--ghost', type: 'button', onclick: () => toQuote(r) }, 'Préparer le devis'),
+          ready ? hx('button', { class: 'btn btn--ghost', type: 'button', onclick: () => mark(r, rqOpen(r)) }, rqOpen(r) ? 'Marquer traitée' : 'Remettre à traiter') : null,
+          hx('button', { class: 'link rqc__del', type: 'button', onclick: () => remove(r) }, 'Supprimer')));
+    }
+    function render() {
+      const rows = T.requests.filter((FILT.find((f) => f[0] === filter) || FILT[2])[2]);
+      put(body,
+        ready
+          ? hx('div', { class: 'st__periods rq__filters', role: 'group', 'aria-label': 'Filtre' }, FILT.map(([k, l, fn]) => hx('button', {
+            class: 'chip', type: 'button', 'aria-pressed': String(k === filter), onclick: () => { filter = k; render(); },
+          }, `${l} · ${T.requests.filter(fn).length}`)))
+          : hx('p', { class: 'dve__lock is-warn', text: 'Pour marquer les demandes comme traitées, relancez supabase/schema.sql dans Supabase (SQL Editor).' }),
+        rows.length
+          ? hx('ol', { class: 'rql' }, rows.map(card))
+          : hx('p', { class: 'td__empty', text: filter === 'open' && ready ? 'Aucune demande à traiter.' : 'Aucune demande pour l\'instant.' }),
+        hx('p', { class: 'pf__note', text: 'Chaque demande arrive aussi par mail à la boîte de l\'équipe. « Préparer le devis » ouvre un nouveau devis avec le nom, l\'email et le lieu déjà remplis. L\'adresse IP de l\'envoi est effacée au bout de 30 jours.' }));
+    }
+    if (!ready) filter = 'all';
+    render();
+    const target = location.hash && document.getElementById(location.hash.slice(1));
+    if (target) { target.classList.add('is-target'); target.scrollIntoView({ block: 'center' }); }
   }
 
   /* ======================================================================
@@ -2716,6 +3062,7 @@
         me.role = 'team';
         if (st.name) me.name = st.name;
         me.needsMfa = !!st.mfa_required && st.aal !== 'aal2';
+        me.expired = !!st.mfa_expired;
       }
       return me;
     }
@@ -3078,6 +3425,10 @@
     let updLines = () => {};
     const BACKUP = 'bz-dv-brouillon';
     const PREVIEW = 'bz-devis-apercu';
+    let moreOpen = false;
+    // Devis préparé depuis une demande du site : le client, le lieu, la date sont déjà là
+    let prefill = null;
+    try { prefill = JSON.parse(sessionStorage.getItem('bz-dv-prefill') || 'null'); sessionStorage.removeItem('bz-dv-prefill'); } catch (e) { prefill = null; }
 
     const byId = (id) => D.quotes.find((x) => x.id === id);
     const invOf = (id) => D.invoices.filter((i) => i.quote_id === id);
@@ -3339,7 +3690,7 @@
     function preview() {
       writePreview();
       previewLive = true;
-      window.open('../devis/?apercu', '_blank');
+      window.open('../devis/?apercu', '_blank', 'noopener');
       toast('Aperçu ouvert dans un nouvel onglet : il suit vos changements en direct.', true);
     }
 
@@ -3489,6 +3840,14 @@
       setTab('new', { push: false });
     }
     function startNew(c, { fromTpl = false } = {}) {
+      if (prefill && !c.id && !c.client.email) {
+        c.client = { ...c.client, name: prefill.name || c.client.name, email: prefill.email || c.client.email };
+        c.event_place = c.event_place || prefill.place || '';
+        if (prefill.title && !c.title) c.title = prefill.title;
+        c.internal_notes = [c.internal_notes, `Demande du site${prefill.date ? ` (date : ${prefill.date})` : ''} : ${prefill.message || ''}`].filter(Boolean).join('\n').slice(0, 4000);
+        prefill = null;
+        fromTpl = true;
+      }
       cur = c;
       rev = 0;
       dirty = fromTpl;
@@ -3513,6 +3872,7 @@
         hx('div', { class: 'dve__head' },
           hx('button', { class: 'link', type: 'button', onclick: () => { history.pushState(null, '', '?devis'); setTab('quotes', { push: false }); } }, '← Tous les devis'),
           hx('h2', { class: 'dve__title', text: 'Nouveau devis' }),
+          prefill ? hx('p', { class: 'dve__lock is-warn', text: `Pour ${prefill.name} (demande du site) : son nom, son email et le lieu seront déjà remplis dans un devis vierge ou un modèle.` }) : null,
           hx('p', { class: 'st__hint', text: 'Partez d\'un modèle : les lignes arrivent avec leur temps estimé, et les prix sont calculés avec vos tarifs. Tout reste modifiable.' })),
         hasRates() ? null : hx('div', { class: 'dv__tip' },
           hx('p', {}, hx('b', { text: 'Pas encore de tarifs : ' }), 'les modèles arriveront sans prix. Réglez vos tarifs pour obtenir des prix conseillés.'),
@@ -4020,29 +4380,33 @@
       const totals = hx('table', { class: 'dve__sum' }, hx('tbody', {}, rows.map(([a, b, c]) => hx('tr', { class: c || '' }, hx('td', { text: a }), hx('td', { text: b })))));
 
       const btn = (txt, fn, cls = 'btn btn--ghost', dis = false) => hx('button', { class: cls, type: 'button', disabled: dis, onclick: fn }, txt);
+      // Peu de boutons en vue (ce qu'on fait maintenant) ; le reste dans « Autres actions »
       const acts = [];
+      const more = [];
       const st = cur.status;
       if (!cur.id) acts.push(btn('Créer le devis', () => save(), 'btn btn--rec'));
       else if (editable && st !== 'draft') acts.push(btn('Enregistrer', () => save(), dirty ? 'btn btn--rec' : 'btn', !dirty));
       else if (!editable && dirty) acts.push(btn('Enregistrer les notes internes', () => save(), 'btn btn--rec'));
       if (DV_EDITABLE.includes(st)) {
-        acts.push(btn('Aperçu en direct ↗', preview));
-        if (st !== 'expired') {
-          acts.push(btn(st === 'draft' ? 'Envoyer au client' : 'Renvoyer le mail', sendQuote, st === 'draft' ? 'btn' : 'btn btn--ghost'));
-          acts.push(btn('Copier le lien du devis', copyLink));
+        if (st !== 'expired' && cur.id) {
+          acts.push(btn(st === 'draft' ? 'Envoyer au client' : 'Renvoyer le mail', sendQuote, st === 'draft' ? 'btn btn--rec' : 'btn btn--ghost'));
+          more.push(btn('Copier le lien du devis', copyLink));
         }
-        acts.push(btn('Marquer accepté…', markAccepted));
+        acts.push(btn('Aperçu en direct ↗', preview));
+        if (cur.id) more.push(btn('Marquer accepté…', markAccepted));
       }
-      if (q && ['sent', 'viewed', 'accepted', 'invoiced', 'paid', 'refused', 'expired'].includes(st)) acts.push(btn('Page du client ↗', () => window.open(`../devis/?t=${q.public_token}&equipe`, '_blank', 'noopener')));
-      if (q) acts.push(btn('Dupliquer', duplicate));
-      acts.push(btn('Enregistrer comme modèle…', saveAsTemplate));
-      if (st === 'accepted' && q && !invOf(q.id).some((i) => i.kind !== 'avoir' && !i.cancelled_at)) acts.push(btn('Revenir sur l\'accord…', () => setStatus('unaccept')));
+      if (q && ['sent', 'viewed', 'accepted', 'invoiced', 'paid', 'refused', 'expired'].includes(st)) more.push(btn('Page du client ↗', () => window.open(`../devis/?t=${q.public_token}&equipe`, '_blank', 'noopener')));
+      if (q) more.push(btn('Dupliquer', duplicate));
+      more.push(btn('Enregistrer comme modèle…', saveAsTemplate));
+      if (st === 'accepted' && q && !invOf(q.id).some((i) => i.kind !== 'avoir' && !i.cancelled_at)) more.push(btn('Revenir sur l\'accord…', () => setStatus('unaccept')));
       if (['refused', 'cancelled', 'expired'].includes(st) && q) acts.push(btn('Rouvrir en brouillon', () => setStatus('reopen')));
-      if (q && ['draft', 'sent', 'viewed', 'expired', 'accepted'].includes(st) && !(st === 'draft' && !q.sent_at)) acts.push(btn('Annuler le devis…', () => setStatus('cancel'), 'btn btn--ghost dv__danger'));
-      if (q && st === 'draft' && !q.sent_at) acts.push(btn('Supprimer le brouillon…', () => setStatus('delete'), 'btn btn--ghost dv__danger'));
+      if (q && ['draft', 'sent', 'viewed', 'expired', 'accepted'].includes(st) && !(st === 'draft' && !q.sent_at)) more.push(btn('Annuler le devis…', () => setStatus('cancel'), 'btn btn--ghost dv__danger'));
+      if (q && st === 'draft' && !q.sent_at) more.push(btn('Supprimer le brouillon…', () => setStatus('delete'), 'btn btn--ghost dv__danger'));
+      const moreBox = more.length ? hx('details', { class: 'dve__more', open: moreOpen, ontoggle: (e) => { moreOpen = e.target.open; } },
+        hx('summary', { text: 'Autres actions' }), hx('div', { class: 'dve__acts' }, more)) : null;
 
       const blocks = [
-        hx('div', { class: 'dve__box' }, totals, hx('p', { class: 'pf__state', 'data-dv-dirty': '' }), hx('div', { class: 'dve__acts' }, acts)),
+        hx('div', { class: 'dve__box' }, totals, hx('p', { class: 'pf__state', 'data-dv-dirty': '' }), hx('div', { class: 'dve__acts' }, acts), moreBox),
         profitBlock(t, editable),
       ];
       const ex = exchangesBlock(q);
@@ -5332,7 +5696,8 @@
     function exportCsv() {
       if (!D) return;
       const C = blCompute(D, P.from, P.to);
-      const cell = (v) => { const s = String(v ?? ''); return /[";\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+      // Un texte qui commence par = + - @ serait exécuté comme une formule par Excel : une apostrophe le neutralise
+      const cell = (v) => { let s = String(v ?? ''); if (/^[=+\-@\t\r]/.test(s) && !/^-?[\d,.]+$/.test(s)) s = `'${s}`; return /[";\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
       const n2 = (x) => (Math.round(Number(x || 0) * 100) / 100).toFixed(2).replace('.', ',');
       const lines = [['Date', 'Fin', 'Client', 'Prestation', 'Lieu', 'Référence', 'Valeur totale', 'Offert', 'Payant', 'Facturé', 'Encaissé', 'Heures'].join(';')]
         .concat(C.jobs.map((j) => [j.day, j.end, j.client, j.title, j.place, j.manual ? 'ajout à la main' : j.ref, n2(j.gross), n2(j.offered), n2(j.net), n2(j.billed), n2(j.paid), n2(j.hours)].map(cell).join(';')));
@@ -5354,9 +5719,20 @@
     loadPeriod();
   }
 
+  // À la déconnexion, rien d'un client ne reste sur l'ordinateur (brouillons de devis, aperçu, portfolio en cours)
+  function clearLocal() {
+    const work = ['bz-dv-brouillon', PF_DRAFT];
+    try {
+      localStorage.removeItem('bz-devis-apercu');
+      if (!work.some((k) => localStorage.getItem(k))) return;
+      if (window.confirm('Un travail non enregistré (devis ou portfolio) est gardé sur cet appareil.\n\nOK : l\'effacer. Annuler : le garder pour la prochaine fois.')) work.forEach((k) => localStorage.removeItem(k));
+    } catch (e) { /* stockage indisponible */ }
+  }
+
   async function boot() {
     // Essai du portfolio sur l'ordinateur, sans compte ni envoi
     if (params.has('portfolio') && params.has('mock') && /^(127\.0\.0\.1|localhost)$/.test(location.hostname)) {
+      mountNav('portfolio', { name: 'Alex' });
       startPortfolio(pfMock());
       return;
     }
@@ -5372,10 +5748,12 @@
       return;
     }
     if (params.has('stats') && params.has('mock') && /^(127\.0\.0\.1|localhost)$/.test(location.hostname)) {
+      mountNav('stats', { name: 'Alex' });
       startStats(stMock());
       return;
     }
     if (params.has('bilan') && params.has('mock') && /^(127\.0\.0\.1|localhost)$/.test(location.hostname)) {
+      mountNav('bilan', { name: 'Alex' });
       startBilan(blMock(), { name: 'Alex' });
       return;
     }
@@ -5403,17 +5781,39 @@
       return;
     }
     $$('[data-logout]').forEach((b) => b.addEventListener('click', async () => {
-      await sb.auth.signOut();
+      clearLocal();
+      const { error } = await sb.auth.signOut();
+      // Serveur injoignable : on ferme au moins la session de cet appareil
+      if (error) await sb.auth.signOut({ scope: 'local' });
       location.href = './';
     }));
     const me = await whoami(sb, session);
+    if (me.expired) {
+      // L'équipe redonne mot de passe et code toutes les deux semaines (team_mfa_days dans schema.sql)
+      await sb.auth.signOut({ scope: 'local' });
+      startLogin(sb);
+      toast('Par sécurité, l\'équipe se reconnecte toutes les deux semaines.');
+      return;
+    }
     if (me.needsMfa) { startMfa(sb); return; }
+    if (me.role !== 'team') {
+      if (PID) startReview(liveAdapter(sb, PID, me));
+      else startHub(sb, me);
+      return;
+    }
+    // L'équipe : le même menu partout ; « À faire » est l'accueil
+    const page = PID ? 'projets' : ['portfolio', 'stats', 'bilan', 'devis', 'demandes', 'projets'].find((k) => params.has(k)) || 'today';
+    mountNav(page, me);
+    // Les pastilles du menu (les pages « À faire », « Projets » et « Demandes » les remplissent elles-mêmes)
+    if (PID || !['today', 'projets', 'demandes'].includes(page)) teamLoad(sb).then(navCounts).catch(() => {});
     if (PID) startReview(liveAdapter(sb, PID, me));
-    else if (params.has('portfolio') && me.role === 'team') startPortfolio(pfLive(sb));
-    else if (params.has('stats') && me.role === 'team') startStats(stLive(sb));
-    else if (params.has('bilan') && me.role === 'team') startBilan(blLive(sb), me);
-    else if (params.has('devis') && me.role === 'team') startDevis(dvLive(sb), params.get('devis'), me);
-    else startHub(sb, me);
+    else if (page === 'portfolio') startPortfolio(pfLive(sb));
+    else if (page === 'stats') startStats(stLive(sb));
+    else if (page === 'bilan') startBilan(blLive(sb), me);
+    else if (page === 'devis') startDevis(dvLive(sb), params.get('devis'), me);
+    else if (page === 'demandes') startRequests(sb, me);
+    else if (page === 'projets') startTeamProjects(sb, me);
+    else startToday(sb, me);
   }
 
   boot();

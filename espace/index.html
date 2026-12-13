@@ -5,7 +5,7 @@
   <!-- Sécurité : la page ne peut charger que ce qui est listé ici (politique CSP). Un script
        écrit dans la page n'est accepté que par son empreinte (sha256) : si on le modifie,
        recalculer l'empreinte, sinon le navigateur le bloquera. -->
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.2/dist/umd/supabase.js https://cdn.jsdelivr.net/npm/hls.js@1.7.4/dist/hls.min.js https://cdn.jsdelivr.net/npm/tus-js-client@4.3.1/dist/tus.min.js; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://vz-b56349e0-1c6.b-cdn.net https://raw.githubusercontent.com; media-src 'self' blob: https://vz-b56349e0-1c6.b-cdn.net https://raw.githubusercontent.com; font-src 'self'; connect-src 'self' https://ganvxtfuahzgnhnnxzxe.supabase.co wss://ganvxtfuahzgnhnnxzxe.supabase.co https://ganvxtfuahzgnhnnxzxe.storage.supabase.co https://vz-b56349e0-1c6.b-cdn.net https://video.bunnycdn.com; worker-src 'self' blob:; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; manifest-src 'self'; upgrade-insecure-requests">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.2/dist/umd/supabase.js https://cdn.jsdelivr.net/npm/hls.js@1.7.4/dist/hls.min.js https://cdn.jsdelivr.net/npm/tus-js-client@4.3.1/dist/tus.min.js; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://vz-b56349e0-1c6.b-cdn.net https://raw.githubusercontent.com; media-src 'self' blob: https://vz-b56349e0-1c6.b-cdn.net https://raw.githubusercontent.com; font-src 'self'; connect-src 'self' https://ganvxtfuahzgnhnnxzxe.supabase.co wss://ganvxtfuahzgnhnnxzxe.supabase.co https://ganvxtfuahzgnhnnxzxe.storage.supabase.co https://vz-b56349e0-1c6.b-cdn.net https://video.bunnycdn.com; worker-src 'self' blob:; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'self'; manifest-src 'self'; upgrade-insecure-requests">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Espace client — BORDZZ</title>
   <!-- Page privée : chaque client y accède avec son email, jamais indexée -->
@@ -24,12 +24,31 @@
   <link rel="icon" href="../assets/logo/favicon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="../apple-touch-icon.png">
   <link rel="stylesheet" href="../assets/fonts/martian-mono.css">
-  <link rel="stylesheet" href="espace.css?v=22">
+  <link rel="stylesheet" href="espace.css?v=23">
   <script src="../js/config.js?v=2026-12-03" defer></script>
-  <script src="espace.js?v=32" defer></script>
+  <script src="espace.js?v=34" defer></script>
 </head>
 <body>
   <p class="toast" data-toast role="alert" hidden></p>
+
+  <!-- ==================== Menu de l'équipe (le même sur chaque écran) ==================== -->
+  <nav class="tnav" data-tnav hidden aria-label="Espace équipe">
+    <a class="tnav__logo" href="./" aria-label="Espace équipe BORDZZ : à faire"><span class="top__mark" aria-hidden="true"></span><small>Équipe</small></a>
+    <ul class="tnav__list">
+      <li><a href="./" data-tnav-item="today">À faire <b class="tnav__n" data-tnav-count="today" hidden></b></a></li>
+      <li><a href="?projets" data-tnav-item="projets">Projets</a></li>
+      <li><a href="?devis" data-tnav-item="devis">Devis et factures</a></li>
+      <li><a href="?demandes" data-tnav-item="demandes">Demandes du site <b class="tnav__n" data-tnav-count="demandes" hidden></b></a></li>
+      <li class="tnav__sep"><a href="?portfolio" data-tnav-item="portfolio">Portfolio du site</a></li>
+      <li><a href="?stats" data-tnav-item="stats">Statistiques</a></li>
+      <li><a href="?bilan" data-tnav-item="bilan">Bilan d'activité</a></li>
+    </ul>
+    <div class="tnav__foot">
+      <span class="tnav__me" data-tnav-me></span>
+      <a class="link" href="../" target="_blank" rel="noopener">Voir le site ↗</a>
+      <button class="link" type="button" data-logout>Se déconnecter</button>
+    </div>
+  </nav>
 
   <!-- ==================== Connexion ==================== -->
   <section class="gate" data-screen="login" hidden aria-labelledby="gate-title">
@@ -88,32 +107,69 @@
     </div>
   </section>
 
+  <!-- ==================== À faire (accueil de l'équipe) ==================== -->
+  <section class="hub td" data-screen="today" hidden aria-labelledby="td-title">
+    <header class="top top--hub">
+      <a class="top__logo" href="../" aria-label="BORDZZ"><span class="top__mark" aria-hidden="true"></span></a>
+      <div class="top__title"><p class="top__client" data-td-kicker>Espace équipe</p><h1 id="td-title" data-td-title>À faire</h1></div>
+      <div class="me">
+        <button class="btn btn--ghost" type="button" data-newp-open>Nouveau projet</button>
+        <a class="btn btn--rec" href="?devis=nouveau">Nouveau devis</a>
+      </div>
+    </header>
+    <div class="hub__body" data-td>
+      <p class="st__state">Chargement…</p>
+    </div>
+  </section>
+
+  <!-- ==================== Demandes reçues par le formulaire du site ==================== -->
+  <section class="hub rq" data-screen="demandes" hidden aria-labelledby="rq-title">
+    <header class="top top--hub">
+      <a class="top__logo" href="../" aria-label="BORDZZ"><span class="top__mark" aria-hidden="true"></span></a>
+      <div class="top__title"><p class="top__client">Espace équipe</p><h1 id="rq-title">Demandes du site</h1></div>
+      <div class="me"></div>
+    </header>
+    <div class="hub__body" data-rq>
+      <p class="st__state">Chargement…</p>
+    </div>
+  </section>
+
   <!-- ==================== Projets ==================== -->
   <section class="hub" data-screen="projects" hidden aria-labelledby="hub-title">
     <header class="top top--hub">
       <a class="top__logo" href="../" aria-label="BORDZZ"><span class="top__mark" aria-hidden="true"></span></a>
       <div class="top__title"><p class="top__client" data-hub-kicker>Espace client</p><h1 id="hub-title">Projets</h1></div>
-      <div class="me"><a class="link" href="?devis" data-dv-link hidden>Devis</a> <a class="link" href="?portfolio" data-pf-link hidden>Portfolio du site</a> <a class="link" href="?stats" data-stats-link hidden>Statistiques</a> <a class="link" href="?bilan" data-bl-link hidden>Bilan</a> <span data-me-email></span> <button class="link" type="button" data-logout>Se déconnecter</button></div>
+      <div class="me"><span class="me__who" data-me-email></span> <button class="link me__out" type="button" data-logout>Se déconnecter</button> <button class="btn btn--rec" type="button" data-newp-open hidden>Nouveau projet</button></div>
     </header>
     <div class="hub__body">
+      <div class="tp" data-projects-team hidden></div>
       <ol class="projects" data-projects></ol>
       <p class="empty empty--hub" data-projects-empty hidden>Aucun projet pour cette adresse. Vérifiez que c'est bien l'email que vous avez donné à BORDZZ, ou écrivez-nous.</p>
 
-      <form class="newp" data-new-project hidden>
-        <h2>Nouveau projet</h2>
-        <div class="newp__grid">
-          <label class="field"><span>Titre</span><input type="text" name="title" required maxlength="200" placeholder="Pagaille // Aftermovie"></label>
-          <label class="field"><span>Client</span><input type="text" name="client" required maxlength="200" placeholder="Festival Pagaille"></label>
-          <label class="field field--wide"><span>Emails du client <i>(un par ligne : « email, Prénom »)</i></span>
-            <textarea name="members" rows="3" required placeholder="camille@pagaille.fr, Camille"></textarea></label>
-          <label class="field"><span>Tours de retours prévus au contrat</span><input type="number" name="rounds" min="0" max="20" value="3" required></label>
-          <label class="field"><span>Code du projet <i>(à écrire sur le contrat)</i></span><input type="text" name="code" required minlength="4" maxlength="12" autocomplete="off" data-new-code></label>
-        </div>
-        <p class="newp__hint">Les personnes du client reçoivent un mail dès que la V1 est en ligne. Le code, lui, ne part jamais par mail&nbsp;: donnez-le vous-mêmes (contrat, devis, en main propre).</p>
-        <button class="btn btn--rec" type="submit">Créer le projet</button>
-      </form>
     </div>
   </section>
+
+  <!-- Équipe : nouveau projet (sans devis ; un devis accepté crée son projet tout seul) -->
+  <dialog class="confirm confirm--wide" data-newp-dlg aria-labelledby="newp-title">
+    <form method="dialog" class="newp" data-new-project novalidate>
+      <h2 id="newp-title">Nouveau projet</h2>
+      <p class="dlg__p">Un devis accepté en ligne crée son projet tout seul&nbsp;: ceci sert pour un projet sans devis.</p>
+      <div class="newp__grid">
+        <label class="field field--paper"><span>Titre</span><input type="text" name="title" required maxlength="200" placeholder="Pagaille // Aftermovie"></label>
+        <label class="field field--paper"><span>Client</span><input type="text" name="client" required maxlength="200" placeholder="Festival Pagaille"></label>
+        <label class="field field--paper field--wide"><span>Emails du client <i>(un par ligne : « email, Prénom »)</i></span>
+          <textarea name="members" rows="3" required placeholder="camille@pagaille.fr, Camille"></textarea></label>
+        <label class="field field--paper"><span>Tours de retours prévus</span><input type="number" name="rounds" min="0" max="20" value="3" required></label>
+        <label class="field field--paper"><span>Code du projet <i>(à donner au client)</i></span><input type="text" name="code" required minlength="6" maxlength="12" autocomplete="off" data-new-code></label>
+      </div>
+      <p class="dlg__p">Le client reçoit un mail dès que la V1 est en ligne. Le code ne part jamais par mail&nbsp;: donnez-le vous-mêmes (contrat, devis, en main propre).</p>
+      <small class="confirm__err" data-newp-err role="alert"></small>
+      <div class="confirm__actions">
+        <button class="btn btn--ghost" value="cancel" formnovalidate>Annuler</button>
+        <button class="btn btn--rec" value="ok" data-newp-ok>Créer le projet</button>
+      </div>
+    </form>
+  </dialog>
 
   <!-- ==================== Retours sur un montage ==================== -->
   <!-- ==================== Portfolio du site (équipe) ==================== -->
@@ -121,7 +177,7 @@
     <header class="top top--hub">
       <a class="top__logo" href="../" aria-label="BORDZZ"><span class="top__mark" aria-hidden="true"></span></a>
       <div class="top__title"><p class="top__client">Espace équipe</p><h1 id="pf-title">Portfolio du site</h1></div>
-      <div class="me"><a class="link" href="./">← Projets clients</a> <a class="link" href="?devis">Devis</a> <a class="link" href="?stats">Statistiques</a> <a class="link" href="?bilan">Bilan</a> <a class="link" href="../#projets" target="_blank" rel="noopener">Voir le site ↗</a> <button class="link" type="button" data-logout data-live-only>Se déconnecter</button></div>
+      <div class="me"><a class="link" href="../#projets" target="_blank" rel="noopener">Voir sur le site ↗</a></div>
     </header>
     <div class="hub__body">
       <div class="pf__bar">
@@ -142,7 +198,7 @@
     <header class="top top--hub">
       <a class="top__logo" href="../" aria-label="BORDZZ"><span class="top__mark" aria-hidden="true"></span></a>
       <div class="top__title"><p class="top__client">Espace équipe</p><h1 id="st-title">Statistiques du site</h1></div>
-      <div class="me"><a class="link" href="./">← Projets clients</a> <a class="link" href="?devis">Devis</a> <a class="link" href="?portfolio">Portfolio</a> <a class="link" href="?bilan">Bilan</a> <a class="link" href="https://bordzz.goatcounter.com" target="_blank" rel="noopener">GoatCounter ↗</a> <button class="link" type="button" data-logout data-live-only>Se déconnecter</button></div>
+      <div class="me"><a class="link" href="https://bordzz.goatcounter.com" target="_blank" rel="noopener">GoatCounter ↗</a></div>
     </header>
     <div class="hub__body">
       <div class="st__bar">
@@ -180,7 +236,7 @@
     <header class="top top--hub">
       <a class="top__logo" href="../" aria-label="BORDZZ"><span class="top__mark" aria-hidden="true"></span></a>
       <div class="top__title"><p class="top__client">Espace équipe</p><h1 id="bl-title">Bilan d'activité</h1></div>
-      <div class="me"><a class="link" href="./">← Projets clients</a> <a class="link" href="?devis">Devis</a> <a class="link" href="?stats">Statistiques</a> <button class="link" type="button" data-logout data-live-only>Se déconnecter</button></div>
+      <div class="me"></div>
     </header>
     <div class="hub__body bl__body">
       <div class="bl__bar" data-bl-bar></div>
@@ -195,7 +251,7 @@
     <header class="top top--hub">
       <a class="top__logo" href="../" aria-label="BORDZZ"><span class="top__mark" aria-hidden="true"></span></a>
       <div class="top__title"><p class="top__client">Espace équipe</p><h1 id="dv-title">Devis et factures</h1></div>
-      <div class="me"><a class="link" href="./">← Projets clients</a> <a class="link" href="?portfolio">Portfolio</a> <a class="link" href="?stats">Statistiques</a> <a class="link" href="?bilan">Bilan</a> <button class="link" type="button" data-logout data-live-only>Se déconnecter</button></div>
+      <div class="me"></div>
     </header>
     <div class="hub__body dv__body">
       <nav class="dv__tabs" aria-label="Rubriques">
@@ -321,23 +377,22 @@
           <p class="side__me"><span data-me></span> <button class="link" type="button" data-logout data-live-only>Se déconnecter</button></p>
         </div>
         <div class="side__foot" data-foot-team hidden>
-          <p class="side__round" data-team-round hidden></p>
-          <form class="deliver" data-deliver hidden novalidate>
-            <label class="field"><span>Lien des fichiers finaux</span>
-              <input type="url" inputmode="url" autocomplete="off" placeholder="https://we.tl/…" data-deliver-url></label>
-            <button class="btn btn--rec" type="submit" data-deliver-btn>Livrer au client</button>
-            <p class="deliver__note" data-deliver-note></p>
-          </form>
-          <button class="btn" type="button" data-new-version>Mettre en ligne une nouvelle version</button>
-          <div class="contract">
-            <span>Tours de retours prévus au contrat</span>
-            <span class="contract__ctl">
-              <button class="ctl" type="button" data-contract="-1" aria-label="Un tour de moins">−</button>
-              <b data-contract-n>3</b>
-              <button class="ctl" type="button" data-contract="1" aria-label="Un tour de plus">+</button>
-            </span>
+          <div class="next" data-next>
+            <p class="next__k">Prochaine étape</p>
+            <p class="next__t" data-next-title>—</p>
+            <p class="next__p" data-next-text></p>
+            <form class="deliver" data-deliver hidden novalidate>
+              <label class="field"><span>Lien des fichiers finaux</span>
+                <input type="url" inputmode="url" autocomplete="off" placeholder="https://we.tl/…" data-deliver-url></label>
+              <button class="btn btn--rec" type="submit" data-deliver-btn>Livrer au client</button>
+            </form>
+            <button class="btn" type="button" data-new-version>Mettre en ligne une nouvelle version</button>
+            <p class="next__undo" data-team-round hidden></p>
           </div>
-          <p class="side__me"><button class="link" type="button" data-settings data-live-only>Réglages du projet</button> <button class="link" type="button" data-logout data-live-only>Se déconnecter</button></p>
+          <div class="side__tools">
+            <button class="btn btn--ghost" type="button" data-settings>Clients, code et mails</button>
+            <a class="btn btn--ghost" data-quote-link hidden>Devis</a>
+          </div>
         </div>
       </aside>
     </main>
@@ -453,6 +508,7 @@
     <form method="dialog">
       <h2 id="settings-title">Réglages du projet</h2>
       <h3 class="dlg__h">Les personnes du client</h3>
+      <p class="dlg__p">Elles se connectent avec leur email, reçoivent les mails des versions, et peuvent envoyer les retours et valider (avec le code).</p>
       <ul class="members" data-members></ul>
       <div class="members__add">
         <input type="email" placeholder="email@client.fr" data-member-email aria-label="Email à inviter">
@@ -464,6 +520,15 @@
       <div class="members__add">
         <input type="text" placeholder="Nouveau code" data-code-new aria-label="Nouveau code" maxlength="12" autocomplete="off">
         <button class="btn" type="button" data-code-set>Changer le code</button>
+      </div>
+      <h3 class="dlg__h">Tours de retours prévus au contrat</h3>
+      <div class="contract">
+        <span>Ce que le client peut encore utiliser dépend de ce nombre.</span>
+        <span class="contract__ctl">
+          <button class="ctl" type="button" data-contract="-1" aria-label="Un tour de moins">−</button>
+          <b data-contract-n>3</b>
+          <button class="ctl" type="button" data-contract="1" aria-label="Un tour de plus">+</button>
+        </span>
       </div>
       <h3 class="dlg__h">Derniers mails</h3>
       <ul class="mlog" data-mail-log></ul>

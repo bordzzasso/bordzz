@@ -77,6 +77,12 @@ create table if not exists public.rounds (
   cancelled_at timestamptz,
   cancelled_by_email text
 );
+-- Vidéo : un identifiant Bunny, une adresse https ou un fichier du site ; jamais une adresse « javascript: », « data: »…
+-- (not valid : les versions déjà en ligne ne sont pas revérifiées)
+alter table public.versions drop constraint if exists versions_video_safe;
+alter table public.versions add constraint versions_video_safe
+  check (length(video) <= 2000 and video ~* '^(https://[^\s<>"]+|[^\s<>":]+)$') not valid;
+
 -- Un seul tour (non annulé) par version
 create unique index if not exists rounds_one_per_version on public.rounds (project_id, version_n) where cancelled_at is null;
 
@@ -130,16 +136,39 @@ $$;
 --   team_mfa : true = l'équipe doit valider le code de son appli d'authentification.
 --   En cas de souci (téléphone perdu…), on peut supprimer le facteur de la personne
 --   dans Supabase → Authentication → Users ; elle en recréera un à la connexion suivante.
+--   team_mfa_days : au bout de ce nombre de jours, il faut se reconnecter et redonner le code.
+--   Une session volée (ordinateur perdu, extension piégée…) ne sert donc pas indéfiniment.
 create or replace function public._security_conf() returns jsonb
 language sql immutable as $$
-  select jsonb_build_object('team_mfa', true)
+  select jsonb_build_object('team_mfa', true, 'team_mfa_days', 14)
+$$;
+
+-- Le code de l'appli a-t-il été donné il y a moins de team_mfa_days jours ? (date inscrite dans le jeton signé par Supabase)
+create or replace function public._mfa_fresh() returns boolean
+language sql stable security definer set search_path = public as $$
+  select coalesce(
+    to_timestamp(max(case when a ->> 'method' = 'totp' and a ->> 'timestamp' ~ '^\d{9,11}$' then (a ->> 'timestamp')::bigint end))
+      > now() - make_interval(days => coalesce((public._security_conf() ->> 'team_mfa_days')::int, 14)),
+    true)
+  from jsonb_array_elements(case when jsonb_typeof(auth.jwt() -> 'amr') = 'array' then auth.jwt() -> 'amr' else '[]'::jsonb end) a
+  where jsonb_typeof(a) = 'object'
+$$;
+
+-- Connexion par mot de passe ? Les clients n'en ont jamais (ils entrent par le lien ou le code reçu par mail).
+-- Sans cette règle, quelqu'un pourrait créer d'avance le compte d'un client avec son propre mot de passe,
+-- attendre que le client confirme l'adresse, puis entrer à sa place.
+create or replace function public._by_password() returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (
+    select 1 from jsonb_array_elements(case when jsonb_typeof(auth.jwt() -> 'amr') = 'array' then auth.jwt() -> 'amr' else '[]'::jsonb end) a
+    where a = '"password"'::jsonb or (jsonb_typeof(a) = 'object' and a ->> 'method' = 'password'))
 $$;
 
 create or replace function public.is_team() returns boolean
 language sql stable security definer set search_path = public as $$
   select exists (select 1 from public.team where email = public.me())
     and (not coalesce((public._security_conf() ->> 'team_mfa')::boolean, true)
-         or coalesce(auth.jwt() ->> 'aal', 'aal1') = 'aal2')
+         or (coalesce(auth.jwt() ->> 'aal', 'aal1') = 'aal2' and public._mfa_fresh()))
 $$;
 
 -- Pour l'écran de connexion : fait-on partie de l'équipe, et le code de l'appli est-il encore à valider ?
@@ -149,13 +178,17 @@ language sql stable security definer set search_path = public as $$
     'team', exists (select 1 from public.team where email = public.me()),
     'name', (select name from public.team where email = public.me()),
     'mfa_required', coalesce((public._security_conf() ->> 'team_mfa')::boolean, true),
-    'aal', coalesce(auth.jwt() ->> 'aal', 'aal1')
+    'aal', coalesce(auth.jwt() ->> 'aal', 'aal1'),
+    'mfa_expired', coalesce(auth.jwt() ->> 'aal', 'aal1') = 'aal2' and not public._mfa_fresh()
   )
 $$;
 
 create or replace function public.is_member(p uuid) returns boolean
 language sql stable security definer set search_path = public as $$
   select exists (select 1 from public.project_members where project_id = p and email = public.me())
+    -- (l'équipe et les comptes de test test-…@bordzz.fr ont un mot de passe, pas les clients)
+    and (not public._by_password() or public.me() ~ '^test-[^@]*@bordzz\.fr$'
+         or exists (select 1 from public.team where email = public.me()))
 $$;
 
 create or replace function public.my_name(p uuid) returns text
@@ -343,13 +376,19 @@ language plpgsql security definer set search_path = public, extensions as $$
 declare
   h text;
   fails int;
+  fails_day int;
 begin
-  select count(*) into fails from public.code_attempts
-    where project_id = p and email = public.me() and at > now() - interval '15 minutes';
+  -- Le projet est verrouillé jusqu'à la fin de l'action : des essais envoyés tous en même temps passent un par un,
+  -- et une version ne peut pas arriver au milieu d'une validation
+  select code_hash into h from public.projects where id = p for update;
+  select count(*) filter (where at > now() - interval '15 minutes'), count(*) into fails, fails_day from public.code_attempts
+    where project_id = p and email = public.me() and at > now() - interval '1 day';
+  if fails_day >= 20 then
+    return 'Trop d''essais aujourd''hui : demandez le code à l''équipe BORDZZ.';
+  end if;
   if fails >= 5 then
     return 'Trop d''essais : réessayez dans quelques minutes.';
   end if;
-  select code_hash into h from public.projects where id = p;
   if h is null or extensions.crypt(coalesce(p_code, ''), h) <> h then
     insert into public.code_attempts (project_id, email) values (p, public.me());
     return 'Ce n''est pas le bon code.';
@@ -390,8 +429,9 @@ begin
   return jsonb_build_object('ok', true, 'round', n, 'count', k);
 end $$;
 
--- Le client valide la version en cours
-create or replace function public.approve_version(p uuid, p_code text) returns jsonb
+-- Le client valide la version en cours. p_version : celle qu'il a sous les yeux (si une autre vient d'arriver, on refuse)
+drop function if exists public.approve_version(uuid, text);
+create or replace function public.approve_version(p uuid, p_code text, p_version int default null) returns jsonb
 language plpgsql security definer set search_path = public, extensions as $$
 declare
   err text;
@@ -400,14 +440,17 @@ begin
   if not public.is_member(p) then
     return jsonb_build_object('ok', false, 'error', 'Vous n''avez pas accès à ce projet.');
   end if;
-  if exists (select 1 from public.projects where id = p and approved_version is not null) then
-    return jsonb_build_object('ok', false, 'error', 'Ce projet est déjà validé.');
-  end if;
   err := public._check_code(p, p_code);
   if err is not null then
     return jsonb_build_object('ok', false, 'error', err);
   end if;
+  if exists (select 1 from public.projects where id = p and approved_version is not null) then
+    return jsonb_build_object('ok', false, 'error', 'Ce projet est déjà validé.');
+  end if;
   v := public.latest_version(p);
+  if p_version is not null and p_version <> v then
+    return jsonb_build_object('ok', false, 'error', 'La V' || v || ' vient d''arriver : rechargez la page et regardez-la avant de valider.');
+  end if;
   if v = 0 then
     return jsonb_build_object('ok', false, 'error', 'Aucune version à valider.');
   end if;
@@ -427,9 +470,9 @@ declare
   pid uuid;
   m jsonb;
 begin
-  if length(coalesce(trim(p_code), '')) < 4 then raise exception 'Le code du projet doit faire au moins 4 caractères.'; end if;
+  if length(coalesce(trim(p_code), '')) < 6 then raise exception 'Le code du projet doit faire au moins 6 caractères.'; end if;
   insert into public.projects (title, client_name, rounds_allowed, code_hash)
-    values (trim(p_title), trim(p_client), coalesce(p_rounds, 3), extensions.crypt(trim(p_code), extensions.gen_salt('bf')))
+    values (trim(p_title), trim(p_client), coalesce(p_rounds, 3), extensions.crypt(trim(p_code), extensions.gen_salt('bf', 10)))
     returning id into pid;
   for m in select * from jsonb_array_elements(coalesce(p_members, '[]'::jsonb)) loop
     if coalesce(trim(m ->> 'email'), '') <> '' then
@@ -455,8 +498,8 @@ create or replace function public.set_project_code(p uuid, p_code text) returns 
 language plpgsql security definer set search_path = public, extensions as $$
 begin
   if not public.is_team() then raise exception 'Réservé à l''équipe BORDZZ.'; end if;
-  if length(coalesce(trim(p_code), '')) < 4 then raise exception 'Le code du projet doit faire au moins 4 caractères.'; end if;
-  update public.projects set code_hash = extensions.crypt(trim(p_code), extensions.gen_salt('bf')) where id = p;
+  if length(coalesce(trim(p_code), '')) < 6 then raise exception 'Le code du projet doit faire au moins 6 caractères.'; end if;
+  update public.projects set code_hash = extensions.crypt(trim(p_code), extensions.gen_salt('bf', 10)) where id = p;
   delete from public.code_attempts where project_id = p;
 end $$;
 
@@ -508,7 +551,7 @@ declare
   u text := trim(coalesce(p_url, ''));
 begin
   if not public.is_team() then raise exception 'Réservé à l''équipe BORDZZ.'; end if;
-  if u !~* '^https?://[^\s<>"]+$' or length(u) > 2000 then
+  if u !~* '^https://[^\s<>"]+$' or length(u) > 2000 then
     raise exception 'Collez le lien complet, qui commence par https://';
   end if;
   if not exists (select 1 from public.projects where id = p and approved_version is not null) then
@@ -523,12 +566,12 @@ revoke execute on function public._check_code(uuid, text) from public, anon, aut
 revoke execute on function public._create_project_core(text, text, int, text, jsonb) from public, anon, authenticated;
 revoke execute on function public.sign_comment() from public, anon, authenticated;
 revoke execute on function public.sign_reply() from public, anon, authenticated;
-revoke execute on function public.send_round(uuid, text), public.approve_version(uuid, text),
+revoke execute on function public.send_round(uuid, text), public.approve_version(uuid, text, int),
   public.create_project(text, text, int, text, jsonb), public.set_project_code(uuid, text),
   public.add_version(uuid, text, text), public.cancel_round(uuid, int), public.cancel_approval(uuid),
   public.set_delivery(uuid, text)
   from public, anon;
-grant execute on function public.send_round(uuid, text), public.approve_version(uuid, text),
+grant execute on function public.send_round(uuid, text), public.approve_version(uuid, text, int),
   public.create_project(text, text, int, text, jsonb), public.set_project_code(uuid, text),
   public.add_version(uuid, text, text), public.cancel_round(uuid, int), public.cancel_approval(uuid),
   public.set_delivery(uuid, text),
@@ -1431,6 +1474,14 @@ end $$;
 alter table public.mail_log add column if not exists quote_id uuid references public.quotes(id) on delete set null;
 create index if not exists mail_log_quote on public.mail_log (quote_id, at desc);
 
+-- L'adresse IP de la personne. Cloudflare, devant Supabase, écrit lui-même cf-connecting-ip ; le début de
+-- x-forwarded-for, lui, peut être inventé par celui qui appelle : on ne s'en sert que si le premier manque.
+create or replace function public._client_ip(h jsonb) returns text
+language sql immutable as $$
+  select nullif(left(trim(coalesce(nullif(trim(h ->> 'cf-connecting-ip'), ''),
+    split_part(coalesce(h ->> 'x-forwarded-for', h ->> 'x-real-ip', ''), ',', 1))), 64), '')
+$$;
+
 -- Aujourd'hui, à Paris
 create or replace function public._today() returns date
 language sql stable as $$ select (now() at time zone 'Europe/Paris')::date $$;
@@ -1984,7 +2035,7 @@ begin
     h := nullif(current_setting('request.headers', true), '')::jsonb;
   exception when others then h := null;
   end;
-  ip := trim(split_part(coalesce(h ->> 'x-forwarded-for', h ->> 'x-real-ip', ''), ',', 1));
+  ip := public._client_ip(h);
   -- L'espace client du projet, avec un code à 6 chiffres que seule l'équipe voit
   pid := q.project_id;
   if q.auto_project and (pid is null or not exists (select 1 from public.projects where id = pid)) then
@@ -2004,7 +2055,7 @@ begin
     v_code := q.project_code;
   end if;
   update public.quotes set status = 'accepted', accepted_at = now(), accepted_name = left(trim(p_name), 120), accepted_via = p_via,
-    accepted_meta = jsonb_build_object('ip', nullif(ip, ''), 'agent', left(coalesce(h ->> 'user-agent', ''), 300), 'by', case when p_via = 'équipe' then public.my_name(null) end),
+    accepted_meta = jsonb_build_object('ip', ip, 'forwarded', left(h ->> 'x-forwarded-for', 300), 'agent', left(coalesce(h ->> 'user-agent', ''), 300), 'by', case when p_via = 'équipe' then public.my_name(null) end),
     accepted_snapshot = jsonb_build_object('lines', q.lines, 'totals', q.totals, 'revision', q.revision),
     lines = v_lines, totals = v_totals, org_snapshot = public._org_public(),
     project_id = pid, project_code = v_code, updated_at = now()
@@ -2295,7 +2346,9 @@ begin
   return public._quote_public_view(q);
 end $$;
 
-create or replace function public.quote_accept(p_token text, p_name text, p_options jsonb default '[]'::jsonb) returns jsonb
+-- p_revision : la révision que le client a sous les yeux (si l'équipe vient de modifier le devis, on refuse)
+drop function if exists public.quote_accept(text, text, jsonb);
+create or replace function public.quote_accept(p_token text, p_name text, p_options jsonb default '[]'::jsonb, p_revision int default null) returns jsonb
 language plpgsql security definer set search_path = public as $$
 declare
   q public.quotes%rowtype;
@@ -2308,6 +2361,9 @@ begin
   if q.status in ('accepted', 'invoiced', 'paid') then raise exception 'Ce devis est déjà accepté.'; end if;
   if q.status = 'refused' then raise exception 'Ce devis a été refusé : demandez-en un nouveau à l''équipe.'; end if;
   if q.status = 'expired' or q.valid_until < public._today() then raise exception 'Ce devis n''est plus valable : demandez à l''équipe de le prolonger.'; end if;
+  if p_revision is not null and p_revision <> q.revision then
+    raise exception 'Ce devis vient d''être modifié : rechargez la page et relisez-le avant d''accepter.';
+  end if;
   begin
     select coalesce(array_agg(distinct x::int), '{}') into chosen
       from jsonb_array_elements_text(case when jsonb_typeof(p_options) = 'array' then p_options else '[]'::jsonb end) x;
@@ -2440,8 +2496,8 @@ grant execute on function public.quote_save(jsonb), public.quote_send(uuid), pub
   public._quote_totals(jsonb, numeric, text, numeric, numeric, numeric)
   to authenticated;
 -- Le lien secret du client : lire, accepter, refuser (sans compte)
-revoke execute on function public.quote_public(text, boolean), public.quote_accept(text, text, jsonb), public.quote_refuse(text, text) from public;
-grant execute on function public.quote_public(text, boolean), public.quote_accept(text, text, jsonb), public.quote_refuse(text, text)
+revoke execute on function public.quote_public(text, boolean), public.quote_accept(text, text, jsonb, int), public.quote_refuse(text, text) from public;
+grant execute on function public.quote_public(text, boolean), public.quote_accept(text, text, jsonb, int), public.quote_refuse(text, text)
   to anon, authenticated;
 
 do $$
@@ -2670,6 +2726,12 @@ drop policy if exists contact_requests_team on public.contact_requests;
 create policy contact_requests_team on public.contact_requests for select to authenticated using (public.is_team());
 drop policy if exists contact_requests_team_delete on public.contact_requests;
 create policy contact_requests_team_delete on public.contact_requests for delete to authenticated using (public.is_team());
+-- « Traitée » : l'équipe coche une demande une fois qu'elle a répondu (page « Demandes du site » de l'espace)
+alter table public.contact_requests add column if not exists handled_at timestamptz;
+alter table public.contact_requests add column if not exists handled_by text check (handled_by is null or length(handled_by) <= 120);
+grant update (handled_at, handled_by) on public.contact_requests to authenticated;
+drop policy if exists contact_requests_team_update on public.contact_requests;
+create policy contact_requests_team_update on public.contact_requests for update to authenticated using (public.is_team()) with check (public.is_team());
 
 create or replace function public.contact_request(p jsonb) returns jsonb
 language plpgsql security definer set search_path = public, extensions as $$
@@ -2695,7 +2757,8 @@ begin
   if length(r.name) < 2 then
     raise exception '%', case when en then 'Please enter your name.' else 'Indiquez votre nom.' end;
   end if;
-  if r.email !~ '^[^@\s]+@[^@\s]+\.[^@\s]+$' then
+  -- Caractères simples seulement : « a@b.fr?bcc=… » ajouterait un destinataire caché à la réponse de l'équipe
+  if r.email !~ '^[[:alnum:]._''+-]+@[[:alnum:].-]+\.[[:alnum:]-]{2,}$' then
     raise exception '%', case when en then 'This email address doesn''t look right.' else 'Cette adresse mail n''a pas l''air valide.' end;
   end if;
   if length(r.message) < 10 then
@@ -2706,7 +2769,9 @@ begin
     h := nullif(current_setting('request.headers', true), '')::jsonb;
   exception when others then h := null;
   end;
-  v_ip := nullif(trim(split_part(coalesce(h ->> 'x-forwarded-for', h ->> 'x-real-ip', ''), ',', 1)), '');
+  v_ip := public._client_ip(h);
+  -- Les demandes passent une par une : des envois simultanés ne contournent pas les limites
+  perform pg_advisory_xact_lock(hashtext('bordzz-contact'));
   r.ip := v_ip;
   r.agent := left(coalesce(h ->> 'user-agent', ''), 300);
   if v_ip is not null and (select count(*) from public.contact_requests where ip = v_ip and at > now() - interval '1 hour') >= 3 then
@@ -2738,6 +2803,76 @@ begin
 end $$;
 revoke execute on function public.contact_request(jsonb) from public;
 grant execute on function public.contact_request(jsonb) to anon, authenticated;
+
+-- --------------------------------------------------------------------------
+-- DONNÉES PERSONNELLES : on ne garde pas ce qui ne sert plus (chaque nuit)
+--   - adresse IP et navigateur des demandes du site : 30 jours (la demande reste) ;
+--   - contenu des mails envoyés : 180 jours (la ligne du journal reste, sans le bouton « Renvoyer ») ;
+--   - essais de code ratés : 2 jours.
+-- La preuve d'accord d'un devis (nom, date, adresse IP) est gardée avec le devis.
+-- --------------------------------------------------------------------------
+create or replace function public.privacy_daily() returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  update public.contact_requests set ip = null, agent = null where at < now() - interval '30 days' and (ip is not null or agent is not null);
+  update public.mail_log set payload = null where at < now() - interval '180 days' and payload is not null;
+  delete from public.code_attempts where at < now() - interval '2 days';
+end $$;
+
+do $$
+begin
+  perform cron.schedule('bordzz-menage', '23 3 * * *', $job$select public.privacy_daily()$job$);
+exception when others then
+  raise notice 'Ménage quotidien non programmé (%).', sqlerrm;
+end $$;
+
+-- --------------------------------------------------------------------------
+-- VERROUILLAGE FINAL (à garder en dernier). Deux listes disent qui peut appeler quoi ; tout le reste est fermé,
+-- y compris une fonction oubliée ou restée d'une ancienne version de ce fichier.
+-- Nouvelle fonction appelée par le site ? L'ajouter ici, sinon elle répondra « permission denied ».
+-- --------------------------------------------------------------------------
+do $$
+declare
+  -- Sans compte : le lien secret d'un devis, le formulaire du site, la veille
+  open_anon text[] := array['quote_public', 'quote_accept', 'quote_refuse', 'quote_message', 'contact_request', 'ping'];
+  -- Avec un compte : chaque fonction vérifie elle-même l'équipe (is_team) ou l'invitation (is_member)
+  open_auth text[] := array['me', 'is_team', 'is_member', 'team_status', 'latest_version', 'rounds_used', 'my_draft_count', 'client_can_comment',
+    'send_round', 'approve_version', 'create_project', 'set_project_code', 'add_version', 'cancel_round', 'cancel_approval', 'set_delivery',
+    'mail_log_recent', 'resend_mail', 'bunny_upload_start', 'bunny_video_status', 'bunny_upload_cancel',
+    'quote_save', 'quote_send', 'quote_mark_sent', 'quote_duplicate', 'quote_mark_accepted', 'quote_set_status', 'quote_remind',
+    'invoice_create', 'invoice_send', 'invoice_set_paid', 'invoice_cancel', 'doc_numbers', 'doc_number_set',
+    'site_stats', 'site_stats_range'];
+  f record;
+  sp text;
+begin
+  for f in
+    select p.oid::regprocedure as sig, p.proname::text as name, p.proconfig as conf
+    from pg_proc p
+    where p.pronamespace = 'public'::regnamespace and p.prokind = 'f' and pg_get_userbyid(p.proowner) = current_user
+      and not exists (select 1 from pg_depend d where d.objid = p.oid and d.deptype = 'e')
+  loop
+    execute format('revoke execute on function %s from public, anon, authenticated', f.sig);
+    if f.name = any (open_anon) then execute format('grant execute on function %s to anon, authenticated', f.sig); end if;
+    if f.name = any (open_auth) then execute format('grant execute on function %s to authenticated', f.sig); end if;
+    -- Chaque fonction cherche ses noms toujours au même endroit, les objets temporaires en dernier
+    select substr(c, 13) into sp from unnest(f.conf) c where c like 'search_path=%';
+    if coalesce(sp, '') !~ 'pg_temp' then
+      execute format('alter function %s set search_path = %s', f.sig, coalesce(nullif(nullif(sp, ''), '""'), 'public, extensions') || ', pg_temp');
+    end if;
+  end loop;
+end $$;
+
+-- Ce qui sera créé plus tard est fermé tant qu'on ne l'ouvre pas
+alter default privileges in schema public revoke all on tables from anon, authenticated;
+alter default privileges in schema public revoke all on sequences from anon, authenticated;
+alter default privileges in schema public revoke all on functions from anon, authenticated;
+alter default privileges revoke execute on functions from public;
+do $$
+begin
+  revoke create on schema public from public, anon, authenticated;
+exception when others then
+  raise notice 'Création dans le schéma public : droits inchangés (%).', sqlerrm;
+end $$;
 
 -- --------------------------------------------------------------------------
 -- À FAIRE UNE FOIS : ajouter l'équipe BORDZZ (remplacer par les vrais emails)

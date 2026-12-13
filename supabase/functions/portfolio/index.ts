@@ -37,6 +37,7 @@ export const HTML_PATH = 'index.html';
 // Version anglaise (bordzz.fr/en) : même liste, quelques mots traduits. Si le fichier n'existe pas, on l'ignore.
 export const HTML_EN_PATH = 'en.html';
 export const BUCKET = 'portfolio-inbox';
+export const AUTHOR_EMAIL = '360631064+bordzzasso@users.noreply.github.com';
 const PUBLISHABLE_KEY = 'sb_publishable_UoXdh83BVdcrNAyElKsNZg_bumTt2WS';
 
 export const CATEGORIES = { aftermovie: 'Aftermovie', clip: 'Clip', festival: 'Festival', concert: 'Concert', sport: 'Sport' };
@@ -52,8 +53,9 @@ const IMG_DIR = 'assets/img/projects/';
 const START = '<!-- portfolio:start -->';
 const END = '<!-- portfolio:end -->';
 
-// Seuls bordzz.fr (et l'essai sur l'ordinateur) peuvent appeler la fonction depuis un navigateur
-const ORIGINS = ['https://bordzz.fr', 'https://www.bordzz.fr', 'http://127.0.0.1:8778', 'http://localhost:8778'];
+// Seul bordzz.fr peut appeler la fonction depuis un navigateur
+const ORIGINS = ['https://bordzz.fr', 'https://www.bordzz.fr'];
+const MAX_BODY = 512 * 1024;
 export function corsFor(origin) {
   return {
     'Access-Control-Allow-Origin': ORIGINS.includes(origin) ? origin : ORIGINS[0],
@@ -359,7 +361,8 @@ export async function run(body, deps) {
     }
     const who = deps.who || {};
     const message = `Portfolio : ${summary}${who.name ? ` (par ${who.name})` : ''}`;
-    const author = { name: `${who.name || 'Équipe'} · espace BORDZZ`, email: who.email || 'bordzz.asso@gmail.com', date: new Date().toISOString() };
+    // Le dépôt est public : jamais l'adresse personnelle de quelqu'un de l'équipe dans l'historique
+    const author = { name: `${who.name || 'Équipe'} · espace BORDZZ`, email: AUTHOR_EMAIL, date: new Date().toISOString() };
     const commit = await gh.commit(head, entries, message, author);
     return { ok: true, commit, message };
   }
@@ -368,6 +371,25 @@ export async function run(body, deps) {
 }
 
 /* --------------------------------------------------------- point d'entrée */
+
+// Lit le corps de la demande en s'arrêtant dès qu'il dépasse la limite
+export async function readLimited(req, max) {
+  if (!req.body) return '';
+  const reader = req.body.getReader();
+  const dec = new TextDecoder();
+  let size = 0;
+  let out = '';
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return out + dec.decode();
+    size += value.length;
+    if (size > max) {
+      await reader.cancel().catch(() => {});
+      throw new Oops(413, 'Demande trop volumineuse.');
+    }
+    out += dec.decode(value, { stream: true });
+  }
+}
 
 export async function handle(req) {
   const cors = corsFor(req.headers.get('Origin') || '');
@@ -378,13 +400,14 @@ export async function handle(req) {
   const origin = req.headers.get('Origin');
   if (origin && !ORIGINS.includes(origin)) return json({ error: 'Origine non autorisée.' }, 403);
   // Pas de corps démesuré (la liste du portfolio tient en quelques dizaines de Ko)
-  if (Number(req.headers.get('Content-Length') || 0) > 512 * 1024) return json({ error: 'Demande trop volumineuse.' }, 413);
+  if (Number(req.headers.get('Content-Length') || 0) > MAX_BODY) return json({ error: 'Demande trop volumineuse.' }, 413);
   try {
     const auth = req.headers.get('Authorization') || '';
     if (!/^Bearer\s+\S+/.test(auth)) throw new Oops(401, 'Connectez-vous d\'abord.');
     const token = Deno.env.get('GITHUB_TOKEN');
     if (!token) throw new Oops(500, 'La clé GitHub (secret GITHUB_TOKEN) n\'est pas réglée dans Supabase.');
-    const { createClient } = await import('npm:@supabase/supabase-js@2');
+    // Version figée : une mise à jour piégée n'entre pas toute seule
+    const { createClient } = await import('npm:@supabase/supabase-js@2.119.2');
     // Client « au nom de » la personne connectée : la base vérifie son jeton et ses droits
     const sb = createClient(Deno.env.get('SUPABASE_URL'), PUBLISHABLE_KEY, {
       global: { headers: { Authorization: auth } },
@@ -396,10 +419,13 @@ export async function handle(req) {
     const { data: u } = await sb.auth.getUser(auth.replace(/^Bearer\s+/, ''));
     const email = String(u?.user?.email || '').toLowerCase();
     const { data: row } = await sb.from('team').select('name').eq('email', email).maybeSingle();
-    const body = await req.json().catch(() => null);
+    // La taille annoncée peut mentir (ou manquer) : on mesure aussi ce qui arrive
+    const raw = await readLimited(req, MAX_BODY);
+    let body = null;
+    try { body = JSON.parse(raw); } catch { /* « Action inconnue » plus bas */ }
     const result = await run(body, {
       gh: github(token),
-      who: { name: row?.name || email.split('@')[0], email },
+      who: { name: row?.name || 'Équipe' },
       storage: {
         async download(path) {
           const { data, error } = await sb.storage.from(BUCKET).download(path);
@@ -411,8 +437,10 @@ export async function handle(req) {
     });
     return json(result);
   } catch (e) {
-    const status = e instanceof Oops ? e.status : 500;
-    return json({ error: e instanceof Oops ? e.message : `Erreur inattendue : ${e && e.message}` }, status);
+    if (e instanceof Oops) return json({ error: e.message }, e.status);
+    // Le détail reste dans le journal de Supabase (Edge Functions → portfolio → Logs), pas dans la réponse
+    console.error(e);
+    return json({ error: 'Erreur inattendue. Réessayez ; si ça continue, regardez le journal de la fonction dans Supabase.' }, 500);
   }
 }
 

@@ -485,7 +485,7 @@
         if (!ok.checked) { toast('Cochez la case pour confirmer que vous acceptez le devis.'); return; }
         goBtn.disabled = true;
         try {
-          const nv = await rpc('quote_accept', { p_token: TOKEN, p_name: name.value.trim(), p_options: [...sel] });
+          const nv = await rpc('quote_accept', { p_token: TOKEN, p_name: name.value.trim(), p_options: [...sel], p_revision: Number(v.revision || 0) });
           render(nv);
           toast('Merci ! Votre accord est enregistré : une confirmation part dans votre boîte mail.', true);
           const st = $('#accord');
