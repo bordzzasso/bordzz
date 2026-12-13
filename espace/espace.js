@@ -1748,24 +1748,33 @@
     };
     set('today', teamTasks(T).todo.length);
     set('demandes', T.requests.filter(rqOpen).length);
+    tkBadge(T.tasks, T.me);
+  }
+  // Pastille « Tâches » : mes cartes à faire ou en cours
+  function tkBadge(tasks, name) {
+    const n = (tasks || []).filter((t) => ['todo', 'doing'].includes(t.status) && name && t.assignee === name).length;
+    const b = $('[data-tnav-count="taches"]');
+    b.hidden = !n;
+    b.textContent = String(n);
   }
 
   // Tout ce qu'il faut pour savoir où en est chaque chose (quelques lignes par projet, devis, facture)
-  async function teamLoad(sb) {
+  async function teamLoad(sb, me) {
     const q = async (p, soft) => {
       const { data, error } = await p;
       if (error) { if (soft) return []; throw new Error(fr(error)); }
       return data || [];
     };
-    const [projects, versions, rounds, quotes, invoices, requests] = await Promise.all([
+    const [projects, versions, rounds, quotes, invoices, requests, tasks] = await Promise.all([
       q(sb.from('projects').select('id,title,client_name,rounds_allowed,approved_version,approved_at,delivered_at,created_at').order('created_at', { ascending: false })),
       q(sb.from('versions').select('project_id,n,created_at')),
       q(sb.from('rounds').select('project_id,n,version_n,sent_at').is('cancelled_at', null)),
       q(sb.from('quotes').select('id,number,status,title,client,totals,sent_at,reminded_at,updated_at,accepted_at,created_at,messages,project_id,view_count'), true),
       q(sb.from('invoices').select('id,number,quote_id,kind,total,due,paid_at,cancelled_at'), true),
       q(sb.from('contact_requests').select('*').order('at', { ascending: false }).limit(300), true),
+      q(sb.from('team_tasks').select('id,title,status,assignee,due').neq('status', 'done'), true),
     ]);
-    return { projects, versions, rounds, quotes, invoices, requests };
+    return { projects, versions, rounds, quotes, invoices, requests, tasks, me: (me && me.name) || '' };
   }
 
   const RQ_KIND = { aftermovie: 'Aftermovie', clip: 'Clip', festival: 'Festival', concert: 'Concert', sport: 'Sport', autre: 'Autre' };
@@ -1797,6 +1806,11 @@
     T.requests.filter(rqOpen).forEach((r) => todo.push({
       tag: 'Demande', hot: true, at: r.at, href: `?demandes#d${r.id}`, cta: 'Répondre',
       title: r.name, sub: [RQ_KIND[r.kind], r.event_date, r.place].filter(Boolean).join(' · '), text: excerpt(r.message),
+    }));
+    (T.tasks || []).filter((t) => t.status !== 'done' && t.due && t.due <= today && (!t.assignee || t.assignee === T.me)).forEach((t) => todo.push({
+      tag: 'Tâche', hot: t.due < today, at: t.due, href: `?taches#t${t.id}`, cta: 'Ouvrir', title: t.title,
+      sub: t.assignee ? `pour ${t.assignee}` : 'pour personne en particulier',
+      text: t.due < today ? `En retard : c'était pour le ${dvDate(t.due)}.` : 'À faire aujourd\'hui.',
     }));
     T.projects.forEach((p) => {
       const s = projState(p, T);
@@ -1910,7 +1924,7 @@
     $('[data-td-title]').textContent = `${new Date().getHours() < 18 ? 'Bonjour' : 'Bonsoir'} ${me.name}`;
     bindNewProject(sb);
     let T;
-    try { T = await teamLoad(sb); } catch (e) { put(body, hx('p', { class: 'st__state', text: fr(e) })); return; }
+    try { T = await teamLoad(sb, me); } catch (e) { put(body, hx('p', { class: 'st__state', text: fr(e) })); return; }
     navCounts(T);
     const { todo, wait } = teamTasks(T);
     const sum = (a, f) => a.reduce((x, y) => x + Number(f(y) || 0), 0);
@@ -1947,7 +1961,7 @@
     box.hidden = false;
     bindNewProject(sb);
     let T;
-    try { T = await teamLoad(sb); } catch (e) { put(box, hx('p', { class: 'st__state', text: fr(e) })); return; }
+    try { T = await teamLoad(sb, me); } catch (e) { put(box, hx('p', { class: 'st__state', text: fr(e) })); return; }
     navCounts(T);
     const card = (p) => {
       const s = projState(p, T);
@@ -1978,13 +1992,301 @@
       ]);
   }
 
+  /* ---------- Tâches : un tableau façon Trello (idées, à faire, en cours, fait) ---------- */
+  const TK_COLS = [['idea', 'Idées'], ['todo', 'À faire'], ['doing', 'En cours'], ['done', 'Fait']];
+  const TK_LABELS = { tournage: 'Tournage', montage: 'Montage', admin: 'Admin', com: 'Com', materiel: 'Matériel' };
+  const tkShort = (d) => new Date(`${d}T12:00:00`).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' });
+  function tkDue(t) {
+    if (!t.due) return null;
+    const today = dvToday();
+    if (t.status === 'done') return { text: tkShort(t.due), tone: '' };
+    if (t.due < today) return { text: `En retard · ${tkShort(t.due)}`, tone: 'late' };
+    if (t.due === today) return { text: 'Aujourd\'hui', tone: 'soon' };
+    if (t.due === dvAddDays(today, 1)) return { text: 'Demain', tone: 'soon' };
+    return { text: tkShort(t.due), tone: '' };
+  }
+
+  async function startTasks(sb, me) {
+    show('taches');
+    document.title = 'Tâches · Espace équipe BORDZZ';
+    const body = $('[data-tk]');
+    const dlg = $('[data-tk-dlg]');
+    const form = $('[data-tk-form]');
+    let tasks = [];
+    let team = [];
+    let projects = [];
+    let quotes = [];
+    let filter = localStorage.getItem('bz-tk-filter') || 'all';
+    let showOldDone = false;
+    let addCol = null;
+    let dragId = null;
+    let board = null;
+
+    async function load() {
+      const [a, b, c, d] = await Promise.all([
+        sb.from('team_tasks').select('*').order('position'),
+        sb.from('team').select('name').order('name'),
+        sb.from('projects').select('id,title,client_name,delivered_at').order('created_at', { ascending: false }),
+        sb.from('quotes').select('id,number,title,status').order('created_at', { ascending: false }).limit(200),
+      ]);
+      if (a.error) throw a.error;
+      tasks = a.data || [];
+      team = [...new Set((b.data || []).map((r) => r.name).filter(Boolean))];
+      projects = c.data || [];
+      quotes = d.data || [];
+    }
+    try { await load(); } catch (e) {
+      const missing = /team_tasks|42P01|PGRST205/.test(`${e.code} ${e.message}`);
+      put(body, hx('p', { class: 'dve__lock is-warn', text: missing ? 'Le tableau des tâches arrive avec la mise à jour de la base : relancez supabase/schema.sql dans Supabase (SQL Editor), puis rechargez la page.' : fr(e) }));
+      return;
+    }
+    if (filter !== 'all' && filter !== 'me' && !team.includes(filter)) filter = 'all';
+
+    const colTasks = (st) => tasks.filter((t) => t.status === st).sort((a, b) => a.position - b.position);
+    const who = () => (filter === 'all' ? null : filter === 'me' ? me.name : filter);
+    const visible = (t) => filter === 'all' || t.assignee === who();
+    const endOf = (st) => { const c = colTasks(st); return c.length ? c[c.length - 1].position + 1 : 0; };
+    const topOf = (st) => { const c = colTasks(st); return c.length ? c[0].position - 1 : 0; };
+
+    // Enregistre un changement tout de suite à l'écran, puis dans la base (et revient en arrière si ça échoue)
+    async function patch(t, ch) {
+      const before = { ...t };
+      const at = new Date().toISOString();
+      Object.assign(t, ch, { updated_at: at });
+      render();
+      const { error } = await sb.from('team_tasks').update({ ...ch, updated_at: at }).eq('id', t.id);
+      if (error) { Object.assign(t, before); render(); toast(fr(error)); return false; }
+      tkBadge(tasks, me.name);
+      return true;
+    }
+    const move = (t, st, position) => patch(t, {
+      status: st, position, done_at: st === 'done' ? (t.status === 'done' ? t.done_at : new Date().toISOString()) : null,
+    });
+    const toggleDone = (t) => (t.status === 'done' ? move(t, 'todo', endOf('todo')) : move(t, 'done', topOf('done')));
+
+    async function create(st, ta) {
+      const title = ta.value.trim().replace(/\s+/g, ' ').slice(0, 200);
+      if (!title) { ta.focus(); return; }
+      const now = new Date().toISOString();
+      const t = {
+        id: crypto.randomUUID(), title, notes: '', status: st, position: endOf(st), assignee: who(), due: null, label: '',
+        project_id: null, quote_id: null, created_by: me.name || '', created_at: now, updated_at: now, done_at: null,
+      };
+      tasks.push(t);
+      render();
+      const { error } = await sb.from('team_tasks').insert(t);
+      if (error) { tasks = tasks.filter((x) => x !== t); render(); toast(fr(error)); return; }
+      tkBadge(tasks, me.name);
+    }
+
+    /* Glisser-déposer (souris) ; au doigt, la fenêtre de la carte a le choix de la colonne */
+    const ph = hx('li', { class: 'tkc__ph', 'aria-hidden': 'true' });
+    const sib = (el, dir) => { let x = el[dir]; while (x && (!x.classList.contains('tkc') || x.classList.contains('is-drag'))) x = x[dir]; return x; };
+    function onOver(e, list) {
+      if (!dragId) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'move';
+      const before = [...list.querySelectorAll('.tkc:not(.is-drag)')].find((c) => { const r = c.getBoundingClientRect(); return e.clientY < r.top + r.height / 2; });
+      if (before) { if (ph.nextElementSibling !== before) list.insertBefore(ph, before); } else if (list.lastElementChild !== ph) list.append(ph);
+    }
+    function onDrop(e, st) {
+      if (!dragId) return;
+      e.preventDefault();
+      const t = tasks.find((x) => x.id === dragId);
+      const posOf = (el) => tasks.find((x) => x.id === el.dataset.id).position;
+      const a = ph.parentNode ? sib(ph, 'previousElementSibling') : null;
+      const b = ph.parentNode ? sib(ph, 'nextElementSibling') : null;
+      let p;
+      if (a && b) p = (posOf(a) + posOf(b)) / 2;
+      else if (a) p = posOf(a) + 1;
+      else if (b) p = posOf(b) - 1;
+      else p = endOf(st);
+      ph.remove();
+      dragId = null;
+      if (t && (t.status !== st || t.position !== p)) move(t, st, p);
+    }
+
+    function card(t) {
+      const due = tkDue(t);
+      const proj = t.project_id && projects.find((x) => x.id === t.project_id);
+      const quo = t.quote_id && quotes.find((x) => x.id === t.quote_id);
+      const li = hx('li', {
+        class: `tkc${t.status === 'done' ? ' is-done' : ''}`, id: `t${t.id}`, 'data-id': t.id, 'data-label': t.label || null, draggable: 'true',
+        ondragstart: (e) => {
+          dragId = t.id;
+          e.dataTransfer.effectAllowed = 'move';
+          e.dataTransfer.setData('text/plain', t.id);
+          requestAnimationFrame(() => li.classList.add('is-drag'));
+        },
+        ondragend: () => { dragId = null; ph.remove(); li.classList.remove('is-drag'); },
+      },
+      hx('button', {
+        class: 'tkc__check', type: 'button', 'aria-pressed': String(t.status === 'done'),
+        'aria-label': t.status === 'done' ? `Remettre « ${t.title} » à faire` : `Marquer « ${t.title} » comme faite`, onclick: () => toggleDone(t),
+      }),
+      hx('button', { class: 'tkc__open', type: 'button', onclick: () => openCard(t) },
+        t.label ? hx('span', { class: 'tkc__label', text: TK_LABELS[t.label] }) : null,
+        hx('span', { class: 'tkc__title', text: t.title }),
+        hx('span', { class: 'tkc__meta' },
+          due ? hx('span', { class: `tkc__due${due.tone ? ` is-${due.tone}` : ''}`, text: due.text }) : null,
+          t.notes ? hx('span', { class: 'tkc__notes', title: 'Il y a des notes', text: '≡ notes' }) : null,
+          proj ? hx('span', { class: 'tkc__link', text: `▸ ${proj.title}` }) : null,
+          quo ? hx('span', { class: 'tkc__link', text: `▸ ${quo.number}` }) : null,
+          t.assignee ? hx('span', { class: 'tkc__who', title: `Pour ${t.assignee}`, text: t.assignee }) : null)));
+      return li;
+    }
+
+    function adder(st) {
+      if (addCol !== st) {
+        return hx('button', { class: 'tkcol__add', type: 'button', onclick: () => { addCol = st; render(); } }, '+ Ajouter une carte');
+      }
+      const ta = hx('textarea', {
+        class: 'tkcol__input', rows: '2', maxlength: '200', placeholder: 'Titre de la carte… (Entrée pour ajouter)', 'aria-label': 'Titre de la nouvelle carte', 'data-tk-new': st,
+        onkeydown: (e) => {
+          if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); create(st, ta); }
+          if (e.key === 'Escape') { addCol = null; render(); }
+        },
+      });
+      return hx('div', { class: 'tkcol__new' }, ta, hx('div', { class: 'tkcol__new-acts' },
+        hx('button', { class: 'btn btn--rec', type: 'button', onclick: () => create(st, ta) }, 'Ajouter'),
+        hx('button', { class: 'link', type: 'button', onclick: () => { addCol = null; render(); } }, 'Fermer')));
+    }
+
+    function column([st, name]) {
+      let list = colTasks(st);
+      let old = 0;
+      if (st === 'done' && !showOldDone) {
+        const cut = Date.now() - 14 * 864e5;
+        const keep = list.filter((t) => !t.done_at || new Date(t.done_at) > cut);
+        old = list.length - keep.length;
+        list = keep;
+      }
+      const shown = list.filter(visible);
+      const ol = hx('ol', { class: 'tkl' }, shown.map(card));
+      return hx('section', {
+        class: 'tkcol', 'data-col': st, 'aria-label': name,
+        ondragover: (e) => onOver(e, ol), ondrop: (e) => onDrop(e, st),
+      },
+      hx('h2', { class: 'tkcol__h' }, name, ' ', hx('b', { text: String(shown.length) })),
+      ol,
+      old ? hx('button', { class: 'link tkcol__more', type: 'button', onclick: () => { showOldDone = true; render(); } }, `Voir ${plural(old, 'carte faite il y a plus de 2 semaines', 'cartes faites il y a plus de 2 semaines')}`) : null,
+      st === 'done' ? null : adder(st));
+    }
+
+    function renderFilters() {
+      const open = (n) => tasks.filter((t) => t.status !== 'done' && (n === 'all' || t.assignee === (n === 'me' ? me.name : n))).length;
+      const chip = (k, l) => hx('button', {
+        class: 'chip', type: 'button', 'aria-pressed': String(filter === k),
+        onclick: () => { filter = k; localStorage.setItem('bz-tk-filter', k); render(); },
+      }, `${l} · ${open(k)}`);
+      put($('[data-tk-filters]'), chip('all', 'Tout le monde'), chip('me', 'Mes cartes'), team.filter((n) => n !== me.name).map((n) => chip(n, n)));
+    }
+
+    function render() {
+      const sl = board ? board.scrollLeft : 0;
+      renderFilters();
+      board = hx('div', { class: 'tkb' }, TK_COLS.map(column));
+      put(body, board,
+        hx('p', { class: 'pf__note', text: 'Glissez une carte d\'une colonne à l\'autre (ou ouvrez-la pour choisir sa colonne). Le rond coche la carte comme faite. Les cartes qui arrivent à échéance passent dans « À faire » pour la personne concernée.' }));
+      board.scrollLeft = sl;
+      if (addCol) { const ta = $(`[data-tk-new="${addCol}"]`); if (ta) ta.focus(); }
+    }
+
+    /* La fenêtre d'une carte */
+    function openCard(t) {
+      const opt = (v, l, cur) => hx('option', { value: v, selected: v === (cur ?? '') }, l);
+      const field = (label, input, cls = '') => hx('label', { class: `field field--paper ${cls}` }, hx('span', { text: label }), input);
+      const projOpts = projects.filter((p) => !p.delivered_at || p.id === t.project_id);
+      const quoteOpts = quotes.filter((q) => q.status !== 'cancelled' || q.id === t.quote_id);
+      const title = hx('input', { type: 'text', name: 'title', maxlength: '200', required: true, value: t.title });
+      const err = hx('small', { class: 'confirm__err', role: 'alert' });
+      const proj = t.project_id && projects.find((x) => x.id === t.project_id);
+      const quo = t.quote_id && quotes.find((x) => x.id === t.quote_id);
+      const dueIn = hx('input', { type: 'date', name: 'due', value: t.due || '' });
+      const setDue = (d) => { dueIn.value = d; };
+      put(form,
+        hx('h2', { id: 'tkd-title', class: 'sr-only', text: 'Carte' }),
+        field('Titre', title, 'field--wide'),
+        field('Notes', hx('textarea', { name: 'notes', rows: '5', maxlength: '4000', placeholder: 'Détails, liens, liste de choses à ne pas oublier…', value: t.notes || '' }), 'field--wide'),
+        hx('div', { class: 'newp__grid' },
+          field('Colonne', hx('select', { name: 'status' }, TK_COLS.map(([k, l]) => opt(k, l, t.status)))),
+          field('Pour', hx('select', { name: 'assignee' }, opt('', 'Personne en particulier', t.assignee || ''), [...new Set([...team, ...(t.assignee ? [t.assignee] : [])])].map((n) => opt(n, n, t.assignee || '')))),
+          hx('div', { class: 'field field--paper' }, hx('span', { text: 'Échéance' }), dueIn,
+            hx('span', { class: 'tkd__quick' },
+              hx('button', { class: 'link', type: 'button', onclick: () => setDue(dvToday()) }, 'aujourd\'hui'),
+              hx('button', { class: 'link', type: 'button', onclick: () => setDue(dvAddDays(dvToday(), 1)) }, 'demain'),
+              hx('button', { class: 'link', type: 'button', onclick: () => setDue(dvAddDays(dvToday(), 7)) }, 'dans 7 j'),
+              hx('button', { class: 'link', type: 'button', onclick: () => setDue('') }, 'aucune'))),
+          field('Étiquette', hx('select', { name: 'label' }, opt('', 'Aucune', t.label || ''), Object.entries(TK_LABELS).map(([k, l]) => opt(k, l, t.label || '')))),
+          field('Projet', hx('select', { name: 'project_id' }, opt('', 'Aucun', t.project_id || ''), projOpts.map((p) => opt(p.id, `${p.title} · ${p.client_name}`, t.project_id || '')))),
+          field('Devis', hx('select', { name: 'quote_id' }, opt('', 'Aucun', t.quote_id || ''), quoteOpts.map((q) => opt(q.id, `${q.number} · ${q.title || 'Sans titre'}`, t.quote_id || ''))))),
+        proj || quo ? hx('p', { class: 'dlg__p tkd__links' },
+          proj ? hx('a', { href: `?p=${proj.id}` }, 'Ouvrir le projet →') : null,
+          quo ? hx('a', { href: `?devis=${quo.id}` }, `Ouvrir le devis ${quo.number} →`) : null) : null,
+        hx('p', { class: 'dlg__p tkd__by', text: `Créée${t.created_by ? ` par ${t.created_by}` : ''} le ${dvWhen(t.created_at)}${t.done_at ? ` · faite le ${dvWhen(t.done_at)}` : ''}.` }),
+        err,
+        hx('div', { class: 'confirm__actions tkd__acts' },
+          hx('button', { class: 'btn btn--danger', type: 'button', onclick: () => remove(t) }, 'Supprimer'),
+          hx('button', { class: 'btn btn--ghost', value: 'cancel', formnovalidate: true }, 'Annuler'),
+          hx('button', { class: 'btn btn--rec', type: 'button', onclick: () => save(t, err) }, 'Enregistrer')));
+      title.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); save(t, err); } });
+      dlg.showModal();
+      title.focus();
+    }
+    async function save(t, err) {
+      const fd = new FormData(form);
+      const title = String(fd.get('title') || '').trim().replace(/\s+/g, ' ');
+      if (!title) { err.textContent = 'Il faut un titre.'; return; }
+      const st = String(fd.get('status'));
+      const ch = {
+        title: title.slice(0, 200),
+        notes: String(fd.get('notes') || '').trim().slice(0, 4000),
+        assignee: String(fd.get('assignee') || '') || null,
+        due: String(fd.get('due') || '') || null,
+        label: String(fd.get('label') || ''),
+        project_id: String(fd.get('project_id') || '') || null,
+        quote_id: String(fd.get('quote_id') || '') || null,
+      };
+      if (st !== t.status) Object.assign(ch, { status: st, position: st === 'done' ? topOf(st) : endOf(st), done_at: st === 'done' ? new Date().toISOString() : null });
+      dlg.close();
+      await patch(t, ch);
+    }
+    async function remove(t) {
+      if (!window.confirm(`Supprimer la carte « ${t.title} » ? C'est définitif.`)) return;
+      dlg.close();
+      const { error } = await sb.from('team_tasks').delete().eq('id', t.id);
+      if (error) { toast(fr(error)); return; }
+      tasks = tasks.filter((x) => x !== t);
+      render();
+      tkBadge(tasks, me.name);
+    }
+    dlg.addEventListener('close', () => {
+      if (/^#t/.test(location.hash)) history.replaceState(null, '', location.pathname + location.search);
+    });
+
+    render();
+    tkBadge(tasks, me.name);
+    // Petit écran (une colonne à la fois) : on arrive sur « À faire », pas sur « Idées »
+    const todoCol = $('.tkcol[data-col="todo"]', board);
+    if (board.scrollWidth > board.clientWidth + 4 && todoCol) board.scrollLeft = todoCol.offsetLeft - board.firstElementChild.offsetLeft;
+    // Arrivée depuis « À faire » (?taches#t…) : la carte s'ouvre
+    const target = /^#t(.+)$/.exec(location.hash);
+    const tt = target && tasks.find((t) => t.id === target[1]);
+    if (tt) openCard(tt);
+    // Retour sur l'onglet : on recharge (les autres ont peut-être bougé des cartes)
+    document.addEventListener('visibilitychange', async () => {
+      if (document.visibilityState !== 'visible' || dlg.open || dragId || addCol) return;
+      try { await load(); render(); } catch (e) { /* on garde l'affichage */ }
+    });
+  }
+
   /* ---------- Demandes reçues par le formulaire du site ---------- */
   async function startRequests(sb, me) {
     show('demandes');
     document.title = 'Demandes du site · Espace équipe BORDZZ';
     const body = $('[data-rq]');
     let T;
-    try { T = await teamLoad(sb); } catch (e) { put(body, hx('p', { class: 'st__state', text: fr(e) })); return; }
+    try { T = await teamLoad(sb, me); } catch (e) { put(body, hx('p', { class: 'st__state', text: fr(e) })); return; }
     navCounts(T);
     // La colonne « traitée » arrive avec la mise à jour de schema.sql : sans elle, la page marche quand même
     const ready = !T.requests.length || Object.hasOwn(T.requests[0], 'handled_at');
@@ -5802,10 +6104,10 @@
       return;
     }
     // L'équipe : le même menu partout ; « À faire » est l'accueil
-    const page = PID ? 'projets' : ['portfolio', 'stats', 'bilan', 'devis', 'demandes', 'projets'].find((k) => params.has(k)) || 'today';
+    const page = PID ? 'projets' : ['portfolio', 'stats', 'bilan', 'devis', 'demandes', 'projets', 'taches'].find((k) => params.has(k)) || 'today';
     mountNav(page, me);
     // Les pastilles du menu (les pages « À faire », « Projets » et « Demandes » les remplissent elles-mêmes)
-    if (PID || !['today', 'projets', 'demandes'].includes(page)) teamLoad(sb).then(navCounts).catch(() => {});
+    if (PID || !['today', 'projets', 'demandes'].includes(page)) teamLoad(sb, me).then(navCounts).catch(() => {});
     if (PID) startReview(liveAdapter(sb, PID, me));
     else if (page === 'portfolio') startPortfolio(pfLive(sb));
     else if (page === 'stats') startStats(stLive(sb));
@@ -5813,6 +6115,7 @@
     else if (page === 'devis') startDevis(dvLive(sb), params.get('devis'), me);
     else if (page === 'demandes') startRequests(sb, me);
     else if (page === 'projets') startTeamProjects(sb, me);
+    else if (page === 'taches') startTasks(sb, me);
     else startToday(sb, me);
   }
 

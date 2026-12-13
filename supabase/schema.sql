@@ -2733,6 +2733,35 @@ grant update (handled_at, handled_by) on public.contact_requests to authenticate
 drop policy if exists contact_requests_team_update on public.contact_requests;
 create policy contact_requests_team_update on public.contact_requests for update to authenticated using (public.is_team()) with check (public.is_team());
 
+-- ==========================================================================
+-- Tâches de l'équipe (tableau façon Trello dans l'espace : ?taches)
+-- Colonnes : idées, à faire, en cours, fait. Une carte peut être confiée à
+-- quelqu'un de l'équipe, avoir une échéance, une étiquette, et pointer vers
+-- un projet ou un devis. Jamais visible des clients.
+-- ==========================================================================
+create table if not exists public.team_tasks (
+  id uuid primary key default gen_random_uuid(),
+  title text not null check (length(title) between 1 and 200),
+  notes text not null default '' check (length(notes) <= 4000),
+  status text not null default 'todo' check (status in ('idea', 'todo', 'doing', 'done')),
+  position double precision not null default 0,
+  assignee text check (assignee is null or length(assignee) <= 120),
+  due date,
+  label text not null default '' check (label in ('', 'tournage', 'montage', 'admin', 'com', 'materiel')),
+  project_id uuid references public.projects(id) on delete set null,
+  quote_id uuid references public.quotes(id) on delete set null,
+  created_by text not null default '' check (length(created_by) <= 120),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  done_at timestamptz
+);
+create index if not exists team_tasks_board on public.team_tasks (status, position);
+alter table public.team_tasks enable row level security;
+revoke all on public.team_tasks from anon, authenticated;
+grant select, insert, update, delete on public.team_tasks to authenticated;
+drop policy if exists team_tasks_team on public.team_tasks;
+create policy team_tasks_team on public.team_tasks for all to authenticated using (public.is_team()) with check (public.is_team());
+
 create or replace function public.contact_request(p jsonb) returns jsonb
 language plpgsql security definer set search_path = public, extensions as $$
 declare
