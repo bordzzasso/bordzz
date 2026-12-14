@@ -9,7 +9,7 @@
   <meta name="referrer" content="strict-origin-when-cross-origin">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>BORDZZ — Association de production vidéo · Aftermovies, clips, festivals, concerts, sport</title>
-  <meta name="description" content="BORDZZ est une association de production vidéo fondée par Mathys, Alan, Alex et Maël : aftermovies, clips, festivals, concerts et sport. Tout est prétexte à la Bordzz.">
+  <meta name="description" content="BORDZZ, association de production vidéo : aftermovies, clips, captations de festivals, de concerts et de sport, en France et partout en francophonie. Devis gratuit.">
   <meta name="theme-color" content="#121212">
 
   <!-- Aperçu quand on partage le lien (WhatsApp, Instagram, iMessage, LinkedIn…) : les adresses doivent être absolues -->
@@ -30,6 +30,57 @@
   <meta name="twitter:description" content="Une association, pas une agence. Aftermovies, clips, festivals, concerts, sport. Tout est prétexte à la Bordzz.">
   <meta name="twitter:image" content="https://bordzz.fr/assets/img/og.jpg">
 
+  <!-- Données structurées (schema.org) : qui est BORDZZ, pour les moteurs de recherche et les IA.
+       Bloc de données, jamais exécuté (la politique CSP ne le concerne pas). Traduit dans en.html par tools/build-en.mjs. -->
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "Organization",
+        "@id": "https://bordzz.fr/#org",
+        "name": "BORDZZ",
+        "alternateName": ["BORDZZ Production", "Bordzz"],
+        "url": "https://bordzz.fr/",
+        "logo": "https://bordzz.fr/assets/logo/bordzz-mail.png",
+        "image": "https://bordzz.fr/assets/img/og.jpg",
+        "slogan": "Tout est prétexte à la Bordzz.",
+        "description": "Association loi 1901 de production vidéo créée en 2026 : aftermovies, clips musicaux, captations de festivals, de concerts et d'événements sportifs, de la préparation au montage. Basée en France, elle tourne partout en francophonie.",
+        "foundingDate": "2026",
+        "email": "contact@bordzz.fr",
+        "address": { "@type": "PostalAddress", "addressLocality": "Bordeaux", "postalCode": "33000", "addressCountry": "FR" },
+        "areaServed": [
+          { "@type": "Country", "name": "France" },
+          { "@type": "Country", "name": "Belgique" },
+          { "@type": "Country", "name": "Suisse" },
+          { "@type": "Country", "name": "Luxembourg" },
+          { "@type": "AdministrativeArea", "name": "Québec" }
+        ],
+        "identifier": [
+          { "@type": "PropertyValue", "propertyID": "RNA", "value": "W332037969" },
+          { "@type": "PropertyValue", "propertyID": "SIRET", "value": "13283548900015" }
+        ],
+        "founder": [
+          { "@type": "Person", "name": "Mathys", "jobTitle": "Co-fondateur, cadreur" },
+          { "@type": "Person", "name": "Alan", "jobTitle": "Co-fondateur, cadreur et monteur" },
+          { "@type": "Person", "name": "Alex", "jobTitle": "Co-fondateur, cadreur et monteur" },
+          { "@type": "Person", "name": "Maël", "jobTitle": "Co-fondateur, photographe" }
+        ],
+        "knowsAbout": ["Aftermovie", "Clip musical", "Captation de concert", "Vidéo de festival", "Vidéo de sport", "Montage vidéo", "Étalonnage"],
+        "contactPoint": { "@type": "ContactPoint", "contactType": "Demande de devis", "email": "contact@bordzz.fr", "availableLanguage": ["fr", "en"] },
+        "sameAs": ["https://www.instagram.com/bordzz.prod/"]
+      },
+      {
+        "@type": "WebSite",
+        "@id": "https://bordzz.fr/#site",
+        "url": "https://bordzz.fr/",
+        "name": "BORDZZ",
+        "inLanguage": "fr",
+        "publisher": { "@id": "https://bordzz.fr/#org" }
+      }
+    ]
+  }
+  </script>
   <link rel="canonical" href="https://bordzz.fr/">
   <!-- Version anglaise : en.html (bordzz.fr/en), fabriquée à partir de cette page par tools/build-en.mjs -->
   <link rel="alternate" hreflang="fr" href="https://bordzz.fr/">
@@ -38,7 +89,7 @@
   <link rel="icon" href="assets/logo/favicon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <link rel="stylesheet" href="assets/fonts/martian-mono.css">
-  <link rel="stylesheet" href="css/style.css?v=2026-12-03b">
+  <link rel="stylesheet" href="css/style.css?v=2026-12-14">
 
   <script>
     // Intro (compte à rebours) : une seule fois par session, jamais si l'utilisateur limite les animations,
@@ -210,7 +261,7 @@
     <section class="sec about paper stack" data-tone="light" aria-labelledby="about-title">
       <header class="sec__head" data-reveal>
         <span class="sec__num">(01)</span>
-        <h2 class="sec__title" id="about-title" data-scramble data-scramble-in>Présentation</h2>
+        <h2 class="sec__title" id="about-title" data-scramble data-scramble-in>Présentation · association de production vidéo</h2>
         <span class="sec__rule"></span>
       </header>
 
@@ -224,7 +275,7 @@
         <div class="about__body">
           <p class="manifesto" data-words>Une association, pas une agence. On filme ce qui bouge&nbsp;: un festival, une scène, un terrain, un clip. Chaque événement est un prétexte pour en faire un film qui reste.</p>
 
-          <p class="about__text" data-reveal><strong>BORDZZ est une association</strong> de production vidéo, créée en 2026 par Mathys, Alan, Alex et Maël. Être une asso, c'est notre façon de faire&nbsp;: un projet collectif, porté par l'envie de filmer plutôt que par le chiffre. Aftermovies, clips, festivals, concerts, sport, de la prise de vue au montage.</p>
+          <p class="about__text" data-reveal><strong>BORDZZ est une association</strong> loi 1901 de production vidéo, créée en 2026 par Mathys, Alan, Alex et Maël. Basés en France, on tourne partout en francophonie&nbsp;: France, Belgique, Suisse, Luxembourg, Québec. Être une asso, c'est notre façon de faire&nbsp;: un projet collectif, porté par l'envie de filmer plutôt que par le chiffre. Aftermovies, clips, festivals, concerts, sport, de la prise de vue au montage.</p>
 
           <ol class="services" data-reveal>
             <li class="service"><span class="service__n">01</span><span class="service__name">Aftermovie</span><span class="service__desc">Le film qui donne envie d'y retourner.</span></li>
@@ -233,6 +284,20 @@
             <li class="service"><span class="service__n">04</span><span class="service__name">Concert</span><span class="service__desc">Le live, au plus près de la scène.</span></li>
             <li class="service"><span class="service__n">05</span><span class="service__name">Sport</span><span class="service__desc">L'effort, la vitesse, la tension du match.</span></li>
           </ol>
+
+          <section class="facts" data-reveal aria-labelledby="facts-title">
+            <h3 class="facts__title" id="facts-title">BORDZZ en bref</h3>
+            <dl class="facts__list">
+              <div class="fact"><dt>Structure</dt><dd>Association loi 1901 de production vidéo (RNA W332037969)</dd></div>
+              <div class="fact"><dt>Création</dt><dd>2026, par Mathys, Alan, Alex et Maël</dd></div>
+              <div class="fact"><dt>Siège</dt><dd>Bordeaux, France</dd></div>
+              <div class="fact"><dt>Zone</dt><dd>Toute la francophonie&nbsp;: France, Belgique, Suisse, Luxembourg, Québec</dd></div>
+              <div class="fact"><dt>Spécialités</dt><dd>Aftermovies, clips musicaux, captations de festivals, de concerts et d'événements sportifs</dd></div>
+              <div class="fact"><dt>De A à Z</dt><dd>Préparation, tournage, montage, étalonnage, son, livraison en ligne</dd></div>
+              <div class="fact"><dt>Références</dt><dd>Les Ardentes (Liège), Pagaille Festival, The Weeknd à l'Allianz Riviera (Nice), So La Lune, 63KLUF</dd></div>
+              <div class="fact"><dt>Devis</dt><dd>Gratuit, réponse sous 48&nbsp;h&nbsp;: <a href="mailto:contact@bordzz.fr">contact@bordzz.fr</a></dd></div>
+            </dl>
+          </section>
         </div>
       </div>
     </section>
@@ -242,7 +307,7 @@
     <section class="sec team paper paper--fiber stack" data-tone="light" aria-labelledby="team-title">
       <header class="sec__head" data-reveal>
         <span class="sec__num">(02)</span>
-        <h2 class="sec__title" id="team-title" data-scramble data-scramble-in>Équipe</h2>
+        <h2 class="sec__title" id="team-title" data-scramble data-scramble-in>Équipe · vidéastes, cadreurs, monteurs</h2>
         <span class="sec__rule"></span>
       </header>
 
@@ -302,7 +367,7 @@
       <div class="work__bg" aria-hidden="true"><video muted loop playsinline preload="none"></video></div>
       <header class="sec__head" data-reveal>
         <span class="sec__num">(03)</span>
-        <h2 class="sec__title" id="work-title" data-scramble data-scramble-in>Projets</h2>
+        <h2 class="sec__title" id="work-title" data-scramble data-scramble-in>Projets · aftermovies, clips, concerts</h2>
         <span class="sec__rule"></span>
       </header>
 
@@ -404,7 +469,7 @@
     <section class="sec contact paper stack" data-tone="light" aria-labelledby="contact-title">
       <header class="sec__head" data-reveal>
         <span class="sec__num">(04)</span>
-        <h2 class="sec__title" id="contact-title" data-scramble data-scramble-in>Contact</h2>
+        <h2 class="sec__title" id="contact-title" data-scramble data-scramble-in>Contact · demande de devis</h2>
         <span class="sec__rule"></span>
       </header>
 

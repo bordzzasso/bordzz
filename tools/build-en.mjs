@@ -25,8 +25,23 @@ const T = [
   ['<html lang="fr">', '<html lang="en">'],
   ['<title>BORDZZ — Association de production vidéo · Aftermovies, clips, festivals, concerts, sport</title>',
     '<title>BORDZZ — Video production collective · Aftermovies, music videos, festivals, concerts, sport</title>'],
-  ['<meta name="description" content="BORDZZ est une association de production vidéo fondée par Mathys, Alan, Alex et Maël : aftermovies, clips, festivals, concerts et sport. Tout est prétexte à la Bordzz.">',
-    '<meta name="description" content="BORDZZ is a non-profit video production collective founded by Mathys, Alan, Alex and Maël: aftermovies, music videos, festivals, concerts and sport. Based in France.">'],
+  ['<meta name="description" content="BORDZZ, association de production vidéo : aftermovies, clips, captations de festivals, de concerts et de sport, en France et partout en francophonie. Devis gratuit.">',
+    '<meta name="description" content="BORDZZ, non-profit video production collective: aftermovies, music videos, festival, concert and sport coverage, in France and across French-speaking countries. Free quote.">'],
+
+  // ---- Données structurées (schema.org)
+  ['"slogan": "Tout est prétexte à la Bordzz."', '"slogan": "Everything\'s an excuse for a Bordzz."'],
+  [`"description": "Association loi 1901 de production vidéo créée en 2026 : aftermovies, clips musicaux, captations de festivals, de concerts et d'événements sportifs, de la préparation au montage. Basée en France, elle tourne partout en francophonie."`,
+    `"description": "French non-profit video production association (loi 1901) founded in 2026: aftermovies, music videos, festival, concert and sports event coverage, from pre-production to the final cut. Based in France, filming across all French-speaking countries."`],
+  ['{ "@type": "Country", "name": "Belgique" }', '{ "@type": "Country", "name": "Belgium" }'],
+  ['{ "@type": "Country", "name": "Suisse" }', '{ "@type": "Country", "name": "Switzerland" }'],
+  ['{ "@type": "AdministrativeArea", "name": "Québec" }', '{ "@type": "AdministrativeArea", "name": "Quebec" }'],
+  ['"jobTitle": "Co-fondateur, cadreur" }', '"jobTitle": "Co-founder, camera operator" }'],
+  ['"jobTitle": "Co-fondateur, cadreur et monteur" }', '"jobTitle": "Co-founder, camera operator and editor" }', 2],
+  ['"jobTitle": "Co-fondateur, photographe" }', '"jobTitle": "Co-founder, photographer" }'],
+  ['"knowsAbout": ["Aftermovie", "Clip musical", "Captation de concert", "Vidéo de festival", "Vidéo de sport", "Montage vidéo", "Étalonnage"]',
+    '"knowsAbout": ["Aftermovie", "Music video", "Concert filming", "Festival video", "Sports video", "Video editing", "Color grading"]'],
+  ['"contactType": "Demande de devis"', '"contactType": "Quote request"'],
+  ['"url": "https://bordzz.fr/",\n        "name": "BORDZZ",\n        "inLanguage": "fr"', '"url": "https://bordzz.fr/en",\n        "name": "BORDZZ",\n        "inLanguage": "en"'],
   ['<meta property="og:locale" content="fr_FR">\n  <meta property="og:locale:alternate" content="en_GB">',
     '<meta property="og:locale" content="en_GB">\n  <meta property="og:locale:alternate" content="fr_FR">'],
   ['<meta property="og:url" content="https://bordzz.fr/">', '<meta property="og:url" content="https://bordzz.fr/en">'],
@@ -69,13 +84,24 @@ const T = [
   ['<span class="strip__item">Clip</span>', '<span class="strip__item">Music video</span>'],
 
   // ---- 01 Présentation
-  ['data-scramble-in>Présentation</h2>', 'data-scramble-in>About</h2>'],
+  ['data-scramble-in>Présentation · association de production vidéo</h2>', 'data-scramble-in>About · non-profit video production</h2>'],
   ['alt="Affiche BORDZZ : le symbole Z noir sur papier froissé, encadré par 20 et 26, mention Founded by Mathys, Alan, Alex, Maël"',
     'alt="BORDZZ poster: the black Z symbol on crumpled paper, framed by 20 and 26, reading Founded by Mathys, Alan, Alex, Maël"'],
   ['Une association, pas une agence. On filme ce qui bouge&nbsp;: un festival, une scène, un terrain, un clip. Chaque événement est un prétexte pour en faire un film qui reste.',
     'A non-profit, not an agency. We film what moves: a festival, a stage, a pitch, a music video. Every event is an excuse to make a film that lasts.'],
-  ['<strong>BORDZZ est une association</strong> de production vidéo, créée en 2026 par Mathys, Alan, Alex et Maël. Être une asso, c\'est notre façon de faire&nbsp;: un projet collectif, porté par l\'envie de filmer plutôt que par le chiffre. Aftermovies, clips, festivals, concerts, sport, de la prise de vue au montage.',
-    '<strong>BORDZZ is a non-profit</strong> video production collective, founded in 2026 by Mathys, Alan, Alex and Maël. Being a non-profit is how we work: a shared project, driven by the urge to film rather than by the numbers. Aftermovies, music videos, festivals, concerts, sport, from shooting to the final cut.'],
+  ['<strong>BORDZZ est une association</strong> loi 1901 de production vidéo, créée en 2026 par Mathys, Alan, Alex et Maël. Basés en France, on tourne partout en francophonie&nbsp;: France, Belgique, Suisse, Luxembourg, Québec. Être une asso, c\'est notre façon de faire&nbsp;: un projet collectif, porté par l\'envie de filmer plutôt que par le chiffre. Aftermovies, clips, festivals, concerts, sport, de la prise de vue au montage.',
+    '<strong>BORDZZ is a non-profit</strong> video production collective (a French loi 1901 association), founded in 2026 by Mathys, Alan, Alex and Maël. Based in France, we film across the French-speaking world: France, Belgium, Switzerland, Luxembourg, Quebec. Being a non-profit is how we work: a shared project, driven by the urge to film rather than by the numbers. Aftermovies, music videos, festivals, concerts, sport, from shooting to the final cut.'],
+
+  // ---- BORDZZ en bref
+  ['aria-labelledby="facts-title">\n            <h3 class="facts__title" id="facts-title">BORDZZ en bref</h3>', 'aria-labelledby="facts-title">\n            <h3 class="facts__title" id="facts-title">BORDZZ at a glance</h3>'],
+  ['<dt>Structure</dt><dd>Association loi 1901 de production vidéo (RNA W332037969)</dd>', '<dt>Structure</dt><dd>French non-profit video production association, loi 1901 (RNA W332037969)</dd>'],
+  ['<dt>Création</dt><dd>2026, par Mathys, Alan, Alex et Maël</dd>', '<dt>Founded</dt><dd>2026, by Mathys, Alan, Alex and Maël</dd>'],
+  ['<dt>Siège</dt><dd>Bordeaux, France</dd>', '<dt>Based in</dt><dd>Bordeaux, France</dd>'],
+  ['<dt>Zone</dt><dd>Toute la francophonie&nbsp;: France, Belgique, Suisse, Luxembourg, Québec</dd>', '<dt>Area</dt><dd>All French-speaking countries: France, Belgium, Switzerland, Luxembourg, Quebec</dd>'],
+  ['<dt>Spécialités</dt><dd>Aftermovies, clips musicaux, captations de festivals, de concerts et d\'événements sportifs</dd>', '<dt>Specialties</dt><dd>Aftermovies, music videos, festival, concert and sports event coverage</dd>'],
+  ['<dt>De A à Z</dt><dd>Préparation, tournage, montage, étalonnage, son, livraison en ligne</dd>', '<dt>End to end</dt><dd>Pre-production, shooting, editing, color grading, sound, online delivery</dd>'],
+  ['<dt>Références</dt><dd>Les Ardentes (Liège), Pagaille Festival, The Weeknd à l\'Allianz Riviera (Nice), So La Lune, 63KLUF</dd>', '<dt>Clients</dt><dd>Les Ardentes (Liège), Pagaille Festival, The Weeknd at the Allianz Riviera (Nice), So La Lune, 63KLUF</dd>'],
+  ['<dt>Devis</dt><dd>Gratuit, réponse sous 48&nbsp;h&nbsp;:', '<dt>Quote</dt><dd>Free, reply within 48 hours:'],
   ['<span class="service__desc">Le film qui donne envie d\'y retourner.</span>', '<span class="service__desc">The film that makes you want to go back.</span>'],
   ['<span class="service__name">Clip</span><span class="service__desc">Pour les artistes, de l\'idée au dernier plan.</span>',
     '<span class="service__name">Music video</span><span class="service__desc">For artists, from the idea to the last shot.</span>'],
@@ -84,7 +110,7 @@ const T = [
   ['<span class="service__desc">L\'effort, la vitesse, la tension du match.</span>', '<span class="service__desc">The effort, the speed, the tension of the game.</span>'],
 
   // ---- 02 Équipe
-  ['data-scramble-in>Équipe</h2>', 'data-scramble-in>Team</h2>'],
+  ['data-scramble-in>Équipe · vidéastes, cadreurs, monteurs</h2>', 'data-scramble-in>Team · filmmakers, camera operators, editors</h2>'],
   ['Quatre regards,<br>une seule bobine.', 'Four ways of seeing,<br>one single reel.'],
   ['alt="Portrait de Maël"', 'alt="Portrait of Maël"'],
   ['alt="Portrait de Mathys"', 'alt="Portrait of Mathys"'],
@@ -101,7 +127,8 @@ const T = [
   ['<span class="strip__label">[On a filmé]</span>', '<span class="strip__label">[We filmed]</span>'],
 
   // ---- 03 Projets
-  ['data-scramble-in>Projets</h2>', 'data-scramble-in>Work</h2>'],
+  ['data-scramble-in>Contact · demande de devis</h2>', 'data-scramble-in>Contact · request a quote</h2>'],
+  ['data-scramble-in>Projets · aftermovies, clips, concerts</h2>', 'data-scramble-in>Work · aftermovies, music videos, concerts</h2>'],
   ['aria-label="Filtrer les projets"', 'aria-label="Filter projects"'],
   ['aria-pressed="true">Tous</button>', 'aria-pressed="true">All</button>'],
   ['data-filter="clip" aria-pressed="false">Clip</button>', 'data-filter="clip" aria-pressed="false">Music video</button>'],
@@ -180,7 +207,7 @@ const said = [
 const FRENCH = /[éèêàâçùûôîœ]|&nbsp;[:;?!]|\b(le|la|les|des|du|une|est|et|pour|nos|vous|avec|sur|aux|dans|par)\b/i;
 const OK = /^(Maël|Portrait of Maël|BORDZZ poster: .*Maël|BORDZZ is a non-profit.*Maël.*)$/;
 // Les noms propres (événements de la banderole) ne se traduisent pas
-const NAMES = /Les Ardentes|So La Lune/g;
+const NAMES = /Les Ardentes|So La Lune|Liège|Maël/g;
 const left = [...new Set(said.filter((x) => FRENCH.test(x.replace(NAMES, '')) && !OK.test(x)))];
 if (left.length) fail(`Du français reste dans en.html — ajouter sa traduction dans tools/build-en.mjs :\n  ${left.join('\n  ')}`);
 
