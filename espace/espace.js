@@ -1749,6 +1749,7 @@
     set('today', teamTasks(T).todo.length);
     set('demandes', T.requests.filter(rqOpen).length);
     tkBadge(T.tasks, T.me);
+    set('calendrier', calAhead(T, 1).filter((x) => x.kind !== 'indispo').length);
   }
   // Pastille « Tâches » : mes cartes à faire ou en cours
   function tkBadge(tasks, name) {
@@ -1765,16 +1766,17 @@
       if (error) { if (soft) return []; throw new Error(fr(error)); }
       return data || [];
     };
-    const [projects, versions, rounds, quotes, invoices, requests, tasks] = await Promise.all([
+    const [projects, versions, rounds, quotes, invoices, requests, tasks, events] = await Promise.all([
       q(sb.from('projects').select('id,title,client_name,rounds_allowed,approved_version,approved_at,delivered_at,created_at').order('created_at', { ascending: false })),
       q(sb.from('versions').select('project_id,n,created_at')),
       q(sb.from('rounds').select('project_id,n,version_n,sent_at').is('cancelled_at', null)),
-      q(sb.from('quotes').select('id,number,status,title,client,totals,sent_at,reminded_at,updated_at,accepted_at,created_at,messages,project_id,view_count'), true),
+      q(sb.from('quotes').select('id,number,status,title,client,totals,sent_at,reminded_at,updated_at,accepted_at,created_at,messages,project_id,view_count,event_date,event_end,event_place'), true),
       q(sb.from('invoices').select('id,number,quote_id,kind,total,due,paid_at,cancelled_at'), true),
       q(sb.from('contact_requests').select('*').order('at', { ascending: false }).limit(300), true),
       q(sb.from('team_tasks').select('id,title,status,assignee,due').neq('status', 'done'), true),
+      q(sb.from('team_events').select('*'), true),
     ]);
-    return { projects, versions, rounds, quotes, invoices, requests, tasks, me: (me && me.name) || '' };
+    return { projects, versions, rounds, quotes, invoices, requests, tasks, events, me: (me && me.name) || '' };
   }
 
   const RQ_KIND = { aftermovie: 'Aftermovie', clip: 'Clip', festival: 'Festival', concert: 'Concert', sport: 'Sport', autre: 'Autre' };
@@ -1931,6 +1933,7 @@
     const unpaid = T.invoices.filter((i) => i.kind !== 'avoir' && !i.cancelled_at && !i.paid_at);
     const pendingQ = T.quotes.filter((q) => ['sent', 'viewed'].includes(q.status));
     const running = T.projects.filter((p) => !p.delivered_at);
+    const plan = calAhead(T, 7);
     const tile = (l, v, s, href) => hx('a', { class: 'st__kpi td__kpi', href },
       hx('span', { class: 'st__kpi-l', text: l }), hx('span', { class: 'st__kpi-v', text: v }), hx('span', { class: 'st__kpi-s', text: s }));
     put(body,
@@ -1938,6 +1941,14 @@
       todo.length
         ? hx('ol', { class: 'tdl' }, todo.map(taskRow))
         : hx('p', { class: 'td__empty', text: 'Rien à faire pour l\'instant : tout est à jour.' }),
+      plan.length ? [
+        hx('h2', { class: 'td__h' }, 'Au planning ', hx('b', { text: String(plan.length) }), hx('a', { class: 'td__more', href: '?calendrier' }, 'Calendrier →')),
+        hx('ol', { class: 'tdp' }, plan.slice(0, 8).map((x) => hx('li', {}, hx('a', { class: 'tdp__r', href: x.href, 'data-k': x.kind },
+          hx('span', { class: 'tdp__d', text: x.s === dvToday() ? `Aujourd'hui${x.t ? ` · ${calH(x.t)}` : ''}` : x.s === dvAddDays(dvToday(), 1) ? `Demain${x.t ? ` · ${calH(x.t)}` : ''}` : x.when }),
+          hx('span', { class: 'tdp__t', text: x.title }),
+          hx('span', { class: 'tdp__m', text: [x.kind === 'quote' ? 'Devis accepté' : CAL_KINDS[x.kind], x.place, x.people.join(', ')].filter(Boolean).join(' · ') }))))),
+        plan.length > 8 ? hx('p', { class: 'td__lead tdp__more' }, hx('a', { href: '?calendrier&v=agenda' }, `Et ${plural(plan.length - 8, 'autre date', 'autres dates')} cette semaine →`)) : null,
+      ] : null,
       wait.length ? [
         hx('h2', { class: 'td__h' }, 'Chez les clients ', hx('b', { text: String(wait.length) })),
         hx('p', { class: 'td__lead', text: 'Rien à faire de votre côté : ils regardent, commentent ou décident. Ça passe dans « À faire » dès qu\'ils répondent (ou au bout de 7 jours sans réponse pour un devis).' }),
@@ -2278,6 +2289,1058 @@
       if (document.visibilityState !== 'visible' || dlg.open || dragId || addCol) return;
       try { await load(); render(); } catch (e) { /* on garde l'affichage */ }
     });
+  }
+
+  /* ==========================================================================
+     CALENDRIER : les événements de l'équipe (tournages, montage, rendez-vous,
+     livraisons, indispos), et sans les recopier : les échéances des tâches,
+     les dates des devis, les échéances des factures, les jours fériés.
+     Vues mois, semaine, jour, agenda ; glisser pour déplacer ; export .ics.
+     ========================================================================== */
+  const CAL_KINDS = { tournage: 'Tournage', montage: 'Montage', rdv: 'Rendez-vous', livraison: 'Livraison', indispo: 'Indispo', autre: 'Autre' };
+  const CAL_LAYERS = [['tournage', 'Tournages'], ['montage', 'Montage'], ['rdv', 'Rendez-vous'], ['livraison', 'Livraisons'], ['indispo', 'Indispos'], ['autre', 'Autres'],
+    ['task', 'Échéances des tâches'], ['quote', 'Dates des devis'], ['invoice', 'Factures à encaisser'], ['holiday', 'Jours fériés']];
+  const CAL_REPEAT = { '': 'Ne se répète pas', week: 'Chaque semaine', '2weeks': 'Toutes les 2 semaines', month: 'Chaque mois', year: 'Chaque année' };
+  const CAL_VIEWS = [['mois', 'Mois'], ['semaine', 'Semaine'], ['jour', 'Jour'], ['agenda', 'Agenda']];
+  const CAL_DOW = ['Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam', 'Dim'];
+  const CAL_QUOTE_ON = ['sent', 'viewed', 'accepted', 'invoiced', 'paid'];
+  const CAL_BUSY = ['tournage', 'montage', 'rdv'];
+  const CAL_PX = 0.8; // hauteur d'une minute dans les vues semaine et jour (48 px l'heure)
+  const calD = (s) => { const [y, m, d] = String(s).slice(0, 10).split('-').map(Number); return new Date(y, m - 1, d, 12); };
+  const calIso = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  const calDiff = (a, b) => Math.round((calD(b) - calD(a)) / 864e5);
+  const calDow = (s) => (calD(s).getDay() + 6) % 7;
+  const calMonday = (s) => dvAddDays(s, -calDow(s));
+  const calMin = (t) => { if (!t) return null; const [h, m] = String(t).split(':').map(Number); return h * 60 + (m || 0); };
+  const calHM = (n) => { const x = Math.max(0, Math.min(1439, Math.round(n))); return `${pad(Math.floor(x / 60))}:${pad(x % 60)}`; };
+  const calH = (t) => { const n = calMin(t); return n % 60 ? `${Math.floor(n / 60)}h${pad(n % 60)}` : `${n / 60}h`; };
+  const calFmt = (s, o) => calD(s).toLocaleDateString('fr-FR', o || { weekday: 'long', day: 'numeric', month: 'long' });
+  const calCap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+  const calMonthEnd = (s) => { const d = calD(s); return calIso(new Date(d.getFullYear(), d.getMonth() + 1, 0, 12)); };
+  const calShiftMonth = (ym, n) => { const [y, m] = ym.split('-').map(Number); return calIso(new Date(y, m - 1 + n, 1, 12)).slice(0, 7); };
+  const calSnap = (m) => Math.round(m / 15) * 15;
+  const calAllDay = (it) => !it.t1 || it.s !== it.e;
+  function calWeekNo(s) {
+    const d = calD(s);
+    d.setDate(d.getDate() + 3 - ((d.getDay() + 6) % 7));
+    const w1 = new Date(d.getFullYear(), 0, 4, 12);
+    return 1 + Math.round(((d - w1) / 864e5 - 3 + ((w1.getDay() + 6) % 7)) / 7);
+  }
+  // Jours fériés (France métropolitaine), Pâques par le calcul de Meeus
+  const CAL_HOL = new Map();
+  function calHoliday(s) {
+    const y = Number(s.slice(0, 4));
+    if (!CAL_HOL.has(y)) {
+      const a = y % 19; const b = Math.floor(y / 100); const c = y % 100; const d = Math.floor(b / 4); const e = b % 4;
+      const f = Math.floor((b + 8) / 25); const g = Math.floor((b - f + 1) / 3); const h = (19 * a + b - d - g + 15) % 30;
+      const i = Math.floor(c / 4); const k = c % 4; const l = (32 + 2 * e + 2 * i - h - k) % 7; const m = Math.floor((a + 11 * h + 22 * l) / 451);
+      const easter = `${y}-${pad(Math.floor((h + l - 7 * m + 114) / 31))}-${pad(((h + l - 7 * m + 114) % 31) + 1)}`;
+      CAL_HOL.set(y, new Map([[`${y}-01-01`, 'Jour de l\'an'], [dvAddDays(easter, 1), 'Lundi de Pâques'], [`${y}-05-01`, 'Fête du Travail'], [`${y}-05-08`, '8 mai 1945'],
+        [dvAddDays(easter, 39), 'Ascension'], [dvAddDays(easter, 50), 'Lundi de Pentecôte'], [`${y}-07-14`, 'Fête nationale'], [`${y}-08-15`, 'Assomption'],
+        [`${y}-11-01`, 'Toussaint'], [`${y}-11-11`, 'Armistice'], [`${y}-12-25`, 'Noël']]));
+    }
+    return CAL_HOL.get(y).get(s) || '';
+  }
+  // Les jours où commence un événement (répété ou non) entre from et to
+  function calOccur(ev, from, to) {
+    const len = calDiff(ev.start_day, ev.end_day);
+    if (!ev.repeat) return ev.end_day >= from && ev.start_day <= to ? [ev.start_day] : [];
+    const out = [];
+    const until = ev.repeat_until && ev.repeat_until < to ? ev.repeat_until : to;
+    const skip = new Set(ev.skip_days || []);
+    const d0 = calD(ev.start_day);
+    const step = ev.repeat === 'week' ? 7 : ev.repeat === '2weeks' ? 14 : 0;
+    let i = 0;
+    // Saute directement près de la période affichée (séries anciennes)
+    if (step) i = Math.max(0, Math.floor((calDiff(ev.start_day, from) - len) / step) - 1);
+    for (let n = 0; n < 1500; n += 1, i += 1) {
+      let s;
+      if (step) s = dvAddDays(ev.start_day, i * step);
+      else {
+        const base = new Date(d0.getFullYear() + (ev.repeat === 'year' ? i : 0), d0.getMonth() + (ev.repeat === 'month' ? i : 0), 1, 12);
+        if (d0.getDate() > new Date(base.getFullYear(), base.getMonth() + 1, 0).getDate()) continue; // pas de 31 en avril
+        base.setDate(d0.getDate());
+        s = calIso(base);
+      }
+      if (s > until) break;
+      if (dvAddDays(s, len) < from || skip.has(s)) continue;
+      out.push(s);
+    }
+    return out;
+  }
+  // « Lun. 14 déc. · 14h – 16h », « Du 3 au 5 janv. »
+  function calWhen(ev, s = ev.start_day) {
+    const len = calDiff(ev.start_day, ev.end_day);
+    const e = dvAddDays(s, len);
+    const sh = (x) => calFmt(x, { weekday: 'short', day: 'numeric', month: 'short' });
+    if (!len) return ev.start_time ? `${calCap(sh(s))} · ${calH(ev.start_time)} – ${calH(ev.end_time)}` : `${calCap(sh(s))} · toute la journée`;
+    return ev.start_time ? `Du ${sh(s)} ${calH(ev.start_time)} au ${sh(e)} ${calH(ev.end_time)}` : `Du ${sh(s)} au ${sh(e)}`;
+  }
+  // Les prochains jours (accueil « À faire ») : événements de l'équipe et dates des devis
+  function calAhead(T, n) {
+    const from = dvToday();
+    const to = dvAddDays(from, n - 1);
+    const out = [];
+    (T.events || []).forEach((ev) => {
+      if (ev.people && ev.people.length && T.me && !ev.people.includes(T.me) && ev.kind !== 'indispo') return;
+      calOccur(ev, from, to).forEach((s) => out.push({ s: s < from ? from : s, t: ev.start_time && ev.start_day === ev.end_day ? ev.start_time.slice(0, 5) : '', kind: ev.kind, title: ev.title, when: calWhen(ev, s), place: ev.place, people: ev.people || [], href: `?calendrier&v=jour&d=${s < from ? from : s}#e${ev.id}` }));
+    });
+    (T.quotes || []).forEach((q) => {
+      if (!q.event_date || !['accepted', 'invoiced', 'paid'].includes(q.status)) return;
+      const e = q.event_end && q.event_end > q.event_date ? q.event_end : q.event_date;
+      if (e < from || q.event_date > to) return;
+      out.push({ s: q.event_date < from ? from : q.event_date, t: '', kind: 'quote', title: q.title || 'Sans titre', when: calWhen({ start_day: q.event_date, end_day: e }), place: q.event_place, people: [], href: `?devis=${q.id}` });
+    });
+    return out.sort((a, b) => a.s.localeCompare(b.s) || a.t.localeCompare(b.t));
+  }
+  // Un fichier .ics (Google Agenda, Apple Calendrier, Outlook) : heures « flottantes », celles de Paris pour l'équipe
+  function calIcs(events, quotes) {
+    const esc = (s) => String(s || '').replace(/\\/g, '\\\\').replace(/\r?\n/g, '\\n').replace(/([,;])/g, '\\$1');
+    const dt = (d) => d.replace(/-/g, '');
+    const tm = (t) => `T${String(t).slice(0, 5).replace(':', '')}00`;
+    const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d+/, '');
+    const enc = new TextEncoder();
+    const fold = (line) => {
+      const parts = [];
+      let cur = '';
+      let n = 0;
+      for (const ch of line) {
+        const b = enc.encode(ch).length;
+        if (n + b > (parts.length ? 74 : 75)) { parts.push(cur); cur = ''; n = 0; }
+        cur += ch;
+        n += b;
+      }
+      parts.push(cur);
+      return parts.join('\r\n ');
+    };
+    const L = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//BORDZZ//Espace equipe//FR', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH', 'X-WR-CALNAME:BORDZZ · équipe'];
+    events.forEach((ev) => {
+      L.push('BEGIN:VEVENT', `UID:${ev.id}@bordzz.fr`, `DTSTAMP:${stamp}`);
+      if (ev.start_time) L.push(`DTSTART:${dt(ev.start_day)}${tm(ev.start_time)}`, `DTEND:${dt(ev.end_day)}${tm(ev.end_time)}`);
+      else L.push(`DTSTART;VALUE=DATE:${dt(ev.start_day)}`, `DTEND;VALUE=DATE:${dt(dvAddDays(ev.end_day, 1))}`);
+      if (ev.repeat) {
+        const f = { week: 'WEEKLY', '2weeks': 'WEEKLY', month: 'MONTHLY', year: 'YEARLY' }[ev.repeat];
+        L.push(`RRULE:FREQ=${f}${ev.repeat === '2weeks' ? ';INTERVAL=2' : ''}${ev.repeat_until ? `;UNTIL=${dt(ev.repeat_until)}${ev.start_time ? 'T235959' : ''}` : ''}`);
+        (ev.skip_days || []).forEach((s) => L.push(ev.start_time ? `EXDATE:${dt(s)}${tm(ev.start_time)}` : `EXDATE;VALUE=DATE:${dt(s)}`));
+      }
+      L.push(`SUMMARY:${esc(`${ev.kind && ev.kind !== 'autre' ? `${CAL_KINDS[ev.kind]} · ` : ''}${ev.title}`)}`);
+      if (ev.place) L.push(`LOCATION:${esc(ev.place)}`);
+      const desc = [ev.people && ev.people.length ? `Avec : ${ev.people.join(', ')}` : '', ev.notes || ''].filter(Boolean).join('\n\n');
+      if (desc) L.push(`DESCRIPTION:${esc(desc)}`);
+      L.push('END:VEVENT');
+    });
+    (quotes || []).forEach((q) => {
+      const e = q.event_end && q.event_end > q.event_date ? q.event_end : q.event_date;
+      L.push('BEGIN:VEVENT', `UID:devis-${q.id}@bordzz.fr`, `DTSTAMP:${stamp}`, `DTSTART;VALUE=DATE:${dt(q.event_date)}`, `DTEND;VALUE=DATE:${dt(dvAddDays(e, 1))}`,
+        `SUMMARY:${esc(`Devis ${q.number} · ${q.title || 'Sans titre'}`)}`);
+      if (q.event_place) L.push(`LOCATION:${esc(q.event_place)}`);
+      L.push('END:VEVENT');
+    });
+    L.push('END:VCALENDAR');
+    return `${L.map(fold).join('\r\n')}\r\n`;
+  }
+  function calDownload(text, name) {
+    const a = hx('a', { href: URL.createObjectURL(new Blob([text], { type: 'text/calendar;charset=utf-8' })), download: name });
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  }
+
+  async function startCalendar(sb, me) {
+    show('calendrier');
+    document.title = 'Calendrier · Espace équipe BORDZZ';
+    const main = $('[data-cal]');
+    const side = $('[data-cal-side]');
+    const tbar = $('[data-cal-bar]');
+    const dlg = $('[data-cal-dlg]');
+    const form = $('[data-cal-form]');
+    const narrow = () => matchMedia('(max-width: 700px)').matches;
+    const small = () => matchMedia('(max-width: 640px)').matches;
+    let saved = {};
+    try { saved = JSON.parse(localStorage.getItem('bz-cal') || '{}') || {}; } catch (e) { saved = {}; }
+    const isDay = (s) => /^\d{4}-\d{2}-\d{2}$/.test(s || '') && !Number.isNaN(calD(s).getTime());
+    let view = CAL_VIEWS.some(([k]) => k === params.get('v')) ? params.get('v') : (CAL_VIEWS.some(([k]) => k === saved.view) ? saved.view : (narrow() ? 'agenda' : 'mois'));
+    let cur = isDay(params.get('d')) ? params.get('d') : dvToday();
+    let mini = cur.slice(0, 7);
+    let who = typeof saved.who === 'string' ? saved.who : 'all';
+    const off = new Set(Array.isArray(saved.off) ? saved.off : []);
+    let query = '';
+    let agendaDays = 60;
+    let events = [];
+    let tasks = [];
+    let quotes = [];
+    let invoices = [];
+    let team = [];
+    let projects = [];
+    let lastScroll = null;
+    const persist = () => localStorage.setItem('bz-cal', JSON.stringify({ view, who, off: [...off] }));
+
+    async function load() {
+      const [a, b, c, d, e, f] = await Promise.all([
+        sb.from('team_events').select('*').order('start_day'),
+        sb.from('team_tasks').select('id,title,notes,status,assignee,due,label,project_id').not('due', 'is', null),
+        sb.from('quotes').select('id,number,status,title,client,event_date,event_end,event_place,event_note,project_id').order('created_at', { ascending: false }).limit(400),
+        sb.from('invoices').select('id,number,quote_id,kind,total,due,paid_at,cancelled_at').is('paid_at', null).is('cancelled_at', null),
+        sb.from('team').select('name').order('name'),
+        sb.from('projects').select('id,title,client_name,delivered_at').order('created_at', { ascending: false }),
+      ]);
+      if (a.error) throw a.error;
+      events = (a.data || []).map((ev) => ({ ...ev, people: ev.people || [], skip_days: ev.skip_days || [] }));
+      tasks = b.data || [];
+      quotes = c.data || [];
+      invoices = d.data || [];
+      team = [...new Set((e.data || []).map((r) => r.name).filter(Boolean))];
+      projects = f.data || [];
+    }
+    try { await load(); } catch (e) {
+      const missing = /team_events|42P01|PGRST205/.test(`${e.code} ${e.message}`);
+      put(main, hx('p', { class: 'dve__lock is-warn', text: missing ? 'Le calendrier arrive avec la mise à jour de la base : relancez supabase/schema.sql dans Supabase (SQL Editor), puis rechargez la page.' : fr(e) }));
+      return;
+    }
+    if (who !== 'all' && !team.includes(who)) who = 'all';
+    const quoteById = (id) => quotes.find((q) => q.id === id);
+    const clientOf = (q) => (q && q.client && (q.client.org || q.client.name)) || '';
+
+    /* ---------- Ce qu'on affiche : un même format pour toutes les sources ---------- */
+    const layerOf = (it) => (it.src === 'event' ? it.kind : it.src);
+    const timeOverlap = (x, y) => calAllDay(x) || calAllDay(y) || (calMin(x.t1) < calMin(y.t2) && calMin(y.t1) < calMin(x.t2));
+    // Quelqu'un d'indisponible, ou déjà pris ailleurs au même moment
+    function clashes(x, pool) {
+      if (x.src !== 'event' || !x.people.length || x.kind === 'autre') return [];
+      const out = [];
+      pool.forEach((y) => {
+        if (y === x || y.src !== 'event' || !y.people.length || (y.ev && x.ev && y.ev.id === x.ev.id) || y.s > x.e || x.s > y.e) return;
+        const both = y.people.filter((p) => x.people.includes(p));
+        if (!both.length) return;
+        if (y.kind === 'indispo' && x.kind !== 'indispo') out.push({ y, both, off: true });
+        // Tournage, montage, rendez-vous occupent les gens ; une livraison est une échéance, pas un créneau
+        else if (CAL_BUSY.includes(x.kind) && CAL_BUSY.includes(y.kind) && timeOverlap(x, y)) out.push({ y, both, off: false });
+      });
+      return out;
+    }
+    const clashText = (cs) => {
+      const off = [...new Set(cs.filter((c) => c.off).flatMap((c) => c.both))];
+      const busy = [...new Set(cs.filter((c) => !c.off).flatMap((c) => c.both))];
+      return [off.length ? `${off.join(', ')} ${off.length > 1 ? 'sont indisponibles' : 'est indisponible'}` : '', busy.length ? `${busy.join(', ')} ${busy.length > 1 ? 'sont' : 'est'} déjà sur un autre événement` : ''].filter(Boolean).join(' · ');
+    };
+    function build(from, to) {
+      const out = [];
+      const t0 = dvToday();
+      events.forEach((ev) => {
+        const len = calDiff(ev.start_day, ev.end_day);
+        calOccur(ev, from, to).forEach((s) => out.push({
+          key: `e:${ev.id}:${s}`, src: 'event', kind: ev.kind, ev, occ: s, s, e: dvAddDays(s, len),
+          t1: ev.start_time ? ev.start_time.slice(0, 5) : null, t2: ev.end_time ? ev.end_time.slice(0, 5) : null,
+          title: ev.title, place: ev.place, notes: ev.notes, people: ev.people, drag: true,
+        }));
+      });
+      tasks.forEach((t) => {
+        if (t.due < from || t.due > to) return;
+        out.push({ key: `t:${t.id}`, src: 'task', kind: 'task', task: t, s: t.due, e: t.due, t1: null, title: t.title, notes: t.notes, people: t.assignee ? [t.assignee] : [], done: t.status === 'done', late: t.status !== 'done' && t.due < t0, drag: true });
+      });
+      quotes.forEach((q) => {
+        if (!q.event_date || !CAL_QUOTE_ON.includes(q.status)) return;
+        const e = q.event_end && q.event_end > q.event_date ? q.event_end : q.event_date;
+        if (e < from || q.event_date > to) return;
+        out.push({ key: `q:${q.id}`, src: 'quote', kind: 'quote', quote: q, s: q.event_date, e, t1: null, title: `${q.title || 'Sans titre'}${clientOf(q) ? ` · ${clientOf(q)}` : ''}`, place: q.event_place, notes: q.event_note, sub: q.number, people: [], tentative: ['sent', 'viewed'].includes(q.status) });
+      });
+      invoices.forEach((i) => {
+        if (i.kind === 'avoir' || !i.due || i.due < from || i.due > to) return;
+        const q = quoteById(i.quote_id);
+        out.push({ key: `i:${i.id}`, src: 'invoice', kind: 'invoice', inv: i, s: i.due, e: i.due, t1: null, title: `${i.number} · ${eur0(i.total)}`, sub: q ? `${q.title || ''} ${clientOf(q)}` : '', people: [], late: i.due < t0 });
+      });
+      out.forEach((x) => { x.warn = clashText(clashes(x, out)); });
+      return out;
+    }
+    const pass = (it) => {
+      if (off.has(layerOf(it))) return false;
+      if (who !== 'all' && it.people.length && !it.people.includes(who)) return false;
+      if (query && !`${it.title} ${it.place || ''} ${it.notes || ''} ${it.people.join(' ')} ${it.sub || ''} ${CAL_KINDS[it.kind] || ''}`.toLowerCase().includes(query)) return false;
+      return true;
+    };
+    const itemsIn = (from, to) => build(from, to).filter(pass);
+    const hol = (s) => (off.has('holiday') ? '' : calHoliday(s));
+    const cmp = (a, b) => a.s.localeCompare(b.s) || (calDiff(b.s, b.e) - calDiff(a.s, a.e)) || (Number(!calAllDay(a)) - Number(!calAllDay(b)))
+      || String(a.t1 || '').localeCompare(String(b.t1 || '')) || a.title.localeCompare(b.title);
+    const tip = (it) => [it.title, it.src === 'event' ? calWhen(it.ev, it.occ) : '', it.place, it.people.length ? `Avec ${it.people.join(', ')}` : '', it.warn ? `⚠ ${it.warn}` : ''].filter(Boolean).join('\n');
+    const pre = (it) => (it.src === 'task' ? (it.done ? '✓ ' : '○ ') : it.src === 'invoice' ? '€ ' : it.tentative ? '? ' : '');
+
+    /* ---------- Glisser pour déplacer (souris) ---------- */
+    let drag = null;
+    let swallowUntil = 0;
+    const swallow = () => Date.now() < swallowUntil;
+    const ghost = hx('div', { class: 'cale cale--ghost', 'aria-hidden': 'true' });
+    function dayAt(x, y) {
+      const el = document.elementFromPoint(x, y);
+      const c = el && el.closest('[data-day]');
+      if (!c || !main.contains(c)) return null;
+      const r = { day: c.dataset.day, el: c };
+      if (c.dataset.timed) r.min = Math.max(0, Math.min(1439, (y - c.getBoundingClientRect().top) / CAL_PX));
+      return r;
+    }
+    function begin(e, it, mode, el) {
+      if (e.button !== 0 || e.pointerType !== 'mouse' || (it && !it.drag)) return;
+      const prev = el ? el.style.pointerEvents : '';
+      if (el) el.style.pointerEvents = 'none';
+      const from = dayAt(e.clientX, e.clientY);
+      if (el) el.style.pointerEvents = prev;
+      if (!from) return;
+      e.preventDefault();
+      drag = { it, mode, el, x: e.clientX, y: e.clientY, on: false, from, to: from, off: it && it.t1 && from.min != null ? from.min - calMin(it.t1) : 0 };
+      window.addEventListener('pointermove', moving);
+      window.addEventListener('pointerup', end, { once: true });
+    }
+    function placeFor(d, at) {
+      const it = d.it;
+      if (!at) return null;
+      if (d.mode === 'create') {
+        if (at.day !== d.from.day || at.min == null) return { s: d.from.day, t1: calSnap(d.from.min - 7), t2: calSnap(d.from.min - 7) + 60 };
+        const a = Math.floor(Math.min(d.from.min, at.min) / 15) * 15;
+        const b = Math.ceil(Math.max(d.from.min, at.min) / 15) * 15;
+        return { s: d.from.day, t1: a, t2: Math.max(a + 15, b) };
+      }
+      if (d.mode === 'resize') {
+        const t1 = calMin(it.t1);
+        const t2 = at.day === it.s && at.min != null ? Math.max(t1 + 15, Math.min(1439, calSnap(at.min))) : calMin(it.t2);
+        return { s: it.s, t1, t2 };
+      }
+      if (at.min != null && it.src === 'event' && !calAllDay(it)) {
+        const dur = calMin(it.t2) - calMin(it.t1);
+        const t1 = Math.max(0, Math.min(1439 - dur, calSnap(at.min - d.off)));
+        return { s: at.day, t1, t2: t1 + dur };
+      }
+      if (at.min != null && it.src === 'event' && !it.t1 && it.s === it.e) {
+        const t1 = Math.max(0, Math.min(1380, calSnap(at.min - 30)));
+        return { s: at.day, t1, t2: t1 + 60 };
+      }
+      return { s: dvAddDays(it.s, calDiff(d.from.day, at.day)) };
+    }
+    function moving(e) {
+      const d = drag;
+      if (!d) return;
+      if (!d.on) {
+        if (Math.hypot(e.clientX - d.x, e.clientY - d.y) < 5) return;
+        d.on = true;
+        document.body.classList.add('cal-dragging');
+        if (d.el) d.el.classList.add('is-drag');
+      }
+      const at = dayAt(e.clientX, e.clientY);
+      if (at) d.to = at;
+      $$('.is-over', main).forEach((x) => x.classList.remove('is-over'));
+      const p = placeFor(d, d.to);
+      if (!p) return;
+      if (p.t1 != null && d.to.min != null) {
+        const col = main.querySelector(`.calk__col[data-day="${p.s}"]`);
+        if (col) {
+          ghost.style.cssText = `top:${p.t1 * CAL_PX}px;height:${Math.max(14, (p.t2 - p.t1) * CAL_PX - 2)}px`;
+          ghost.textContent = `${calH(calHM(p.t1))} – ${calH(calHM(p.t2))}`;
+          if (ghost.parentNode !== col) col.append(ghost);
+        }
+      } else {
+        ghost.remove();
+        if (d.it) {
+          const len = calDiff(d.it.s, d.it.e);
+          for (let i = 0; i <= Math.min(len, 41); i += 1) $$(`[data-day="${dvAddDays(p.s, i)}"]:not(.calk__col)`, main).forEach((x) => x.classList.add('is-over'));
+        }
+      }
+    }
+    async function end() {
+      window.removeEventListener('pointermove', moving);
+      const d = drag;
+      drag = null;
+      document.body.classList.remove('cal-dragging');
+      ghost.remove();
+      $$('.is-over', main).forEach((x) => x.classList.remove('is-over'));
+      if (!d) return;
+      if (d.el) d.el.classList.remove('is-drag');
+      if (d.mode === 'create') {
+        swallowUntil = Date.now() + 350;
+        // Un simple clic : une heure à partir du quart d'heure cliqué ; glisser : le créneau tracé
+        const a = Math.min(1380, Math.floor(d.from.min / 15) * 15);
+        const p = d.on ? placeFor(d, d.to) : { s: d.from.day, t1: a, t2: a + 60 };
+        newEvent({ day: p.s, t1: p.t1, t2: p.t2 });
+        return;
+      }
+      if (!d.on) return;
+      swallowUntil = Date.now() + 350;
+      const p = placeFor(d, d.to);
+      if (p) apply(d.it, p);
+    }
+    async function apply(it, p) {
+      if (it.src === 'task') {
+        const t = it.task;
+        if (p.s === t.due) return;
+        const before = t.due;
+        t.due = p.s;
+        render();
+        const { error } = await sb.from('team_tasks').update({ due: p.s, updated_at: new Date().toISOString() }).eq('id', t.id);
+        if (error) { t.due = before; render(); toast(fr(error)); return; }
+        toast(`Échéance de « ${excerpt(t.title, 40)} » : ${calFmt(p.s)}.`, true);
+        return;
+      }
+      const ev = it.ev;
+      const delta = calDiff(it.s, p.s);
+      const ch = {};
+      if (delta) {
+        ch.start_day = dvAddDays(ev.start_day, delta);
+        ch.end_day = dvAddDays(ev.end_day, delta);
+        if (ev.repeat_until) ch.repeat_until = dvAddDays(ev.repeat_until, delta);
+        if (ev.skip_days.length) ch.skip_days = ev.skip_days.map((s) => dvAddDays(s, delta));
+      }
+      if (p.t1 != null && (calHM(p.t1) !== (ev.start_time || '').slice(0, 5) || calHM(p.t2) !== (ev.end_time || '').slice(0, 5))) {
+        ch.start_time = calHM(p.t1);
+        ch.end_time = calHM(p.t2);
+      }
+      if (!Object.keys(ch).length) return;
+      if (await patchEv(ev, ch) && ev.repeat && delta) toast('Événement répété : toute la série a été décalée.', true);
+    }
+
+    /* ---------- Enregistrer (tout de suite à l'écran, puis dans la base) ---------- */
+    async function patchEv(ev, ch) {
+      const before = { ...ev };
+      const at = new Date().toISOString();
+      Object.assign(ev, ch, { updated_at: at });
+      render();
+      const { error } = await sb.from('team_events').update({ ...ch, updated_at: at }).eq('id', ev.id);
+      if (error) { Object.assign(ev, before); render(); toast(fr(error)); return false; }
+      return true;
+    }
+    async function insertEv(row) {
+      events.push(row);
+      render();
+      const { error } = await sb.from('team_events').insert(row);
+      if (error) { events = events.filter((x) => x !== row); render(); toast(fr(error)); return false; }
+      return true;
+    }
+    async function removeEv(ev) {
+      const { error } = await sb.from('team_events').delete().eq('id', ev.id);
+      if (error) { toast(fr(error)); return; }
+      events = events.filter((x) => x !== ev);
+      render();
+      toast('Événement supprimé.', true);
+    }
+
+    /* ---------- Un événement (bandeau dans le mois et en haut de la semaine) ---------- */
+    function bar(it, ws, we, style) {
+      const timed = !calAllDay(it);
+      const el = hx('button', {
+        type: 'button', style, 'data-k': it.kind, 'data-key': it.key, title: tip(it),
+        class: ['calb', timed ? 'calb--dot' : '', it.tentative ? 'is-tent' : '', it.done ? 'is-done' : '', it.late ? 'is-late' : '', it.s < ws ? 'is-l' : '', it.e > we ? 'is-r' : '', it.warn ? 'is-warn' : ''].filter(Boolean).join(' '),
+        onclick: () => { if (!swallow()) openItem(it); },
+      },
+      timed ? hx('span', { class: 'calb__h', text: calH(it.t1) }) : null,
+      hx('span', { class: 'calb__t', text: pre(it) + it.title }),
+      it.warn ? hx('span', { class: 'calb__w', 'aria-label': it.warn, text: '!' }) : null);
+      el.addEventListener('pointerdown', (e) => begin(e, it, 'move', el));
+      return el;
+    }
+    // Les bandeaux d'une semaine, rangés sur des lignes sans se chevaucher ; au-delà de max : « +2 »
+    function lanes(ws, n, items, max) {
+      const we = dvAddDays(ws, n - 1);
+      const rows = [];
+      const placed = items.filter((it) => it.e >= ws && it.s <= we).sort(cmp).map((it) => {
+        const a = Math.max(0, calDiff(ws, it.s));
+        const b = Math.min(n - 1, calDiff(ws, it.e));
+        let l = 0;
+        while (rows[l] && rows[l].slice(a, b + 1).some(Boolean)) l += 1;
+        rows[l] = rows[l] || Array(n).fill(false);
+        for (let d = a; d <= b; d += 1) rows[l][d] = true;
+        return { it, a, b, l };
+      });
+      const limit = rows.length > max ? max - 1 : rows.length;
+      const more = Array(n).fill(0);
+      placed.forEach((p) => { if (p.l >= limit) for (let d = p.a; d <= p.b; d += 1) more[d] += 1; });
+      const nodes = placed.filter((p) => p.l < limit).map((p) => bar(p.it, ws, we, `grid-column:${p.a + 1}/${p.b + 2};grid-row:${p.l + 1}`));
+      more.forEach((m, d) => {
+        if (m) nodes.push(hx('button', { type: 'button', class: 'calw__more', style: `grid-column:${d + 1};grid-row:${limit + 1}`, onclick: () => go('jour', dvAddDays(ws, d)) }, `+${m}`));
+      });
+      return { nodes, rows: limit + (more.some(Boolean) ? 1 : 0) };
+    }
+
+    /* ---------- Vue mois ---------- */
+    function monthView() {
+      const first = `${cur.slice(0, 7)}-01`;
+      const start = calMonday(first);
+      const last = dvAddDays(calMonday(calMonthEnd(first)), 6);
+      const nW = (calDiff(start, last) + 1) / 7;
+      const items = itemsIn(start, last);
+      const t0 = dvToday();
+      const weeks = [];
+      for (let w = 0; w < nW; w += 1) {
+        const ws = dvAddDays(start, w * 7);
+        const { nodes } = lanes(ws, 7, items, small() ? 3 : 4);
+        const cells = Array.from({ length: 7 }, (_, d) => {
+          const day = dvAddDays(ws, d);
+          const h = hol(day);
+          const n = Number(day.slice(8));
+          return hx('div', {
+            class: `calm__d${day.slice(0, 7) !== cur.slice(0, 7) ? ' is-out' : ''}${day === t0 ? ' is-today' : ''}${d >= 5 ? ' is-we' : ''}${h ? ' is-hol' : ''}`,
+            'data-day': day,
+            onclick: (e) => {
+              if (swallow() || e.target.closest('button')) return;
+              if (small()) go('jour', day); else newEvent({ day });
+            },
+          },
+          hx('span', { class: 'calm__top' },
+            hx('button', { type: 'button', class: 'calm__n', title: calCap(calFmt(day)), onclick: () => go('jour', day) }, n === 1 ? `${n} ${calFmt(day, { month: 'short' })}` : String(n)),
+            h ? hx('span', { class: 'calm__hol', text: h }) : null,
+            d === 0 ? hx('button', { type: 'button', class: 'calm__wk', title: `Voir la semaine ${calWeekNo(ws)}`, onclick: () => go('semaine', ws) }, `S${calWeekNo(ws)}`) : null));
+        });
+        weeks.push(hx('div', { class: 'calm__w' }, hx('div', { class: 'calm__bg' }, cells), hx('div', { class: 'calm__fg' }, nodes)));
+      }
+      return hx('div', { class: 'calm', style: `--weeks:${nW}` },
+        hx('div', { class: 'calm__head', 'aria-hidden': 'true' }, CAL_DOW.map((d) => hx('span', { text: d }))),
+        hx('div', { class: 'calm__body' }, weeks));
+    }
+
+    /* ---------- Vues semaine et jour : une grille d'heures ---------- */
+    function cols(list) {
+      const out = [];
+      let group = [];
+      let gEnd = -1;
+      const flush = () => {
+        const ends = [];
+        group.forEach((g) => {
+          let c = ends.findIndex((x) => x <= g.a);
+          if (c < 0) { c = ends.length; ends.push(0); }
+          ends[c] = g.b;
+          g.col = c;
+        });
+        group.forEach((g) => { g.cols = ends.length; out.push(g); });
+        group = [];
+      };
+      list.forEach((it) => {
+        const a = calMin(it.t1);
+        const b = Math.max(a + 20, calMin(it.t2));
+        if (a >= gEnd) { flush(); gEnd = -1; }
+        group.push({ it, a, b });
+        gEnd = Math.max(gEnd, b);
+      });
+      flush();
+      return out;
+    }
+    function block(g) {
+      const { it, a, b, col } = g;
+      const el = hx('button', {
+        type: 'button', 'data-k': it.kind, 'data-key': it.key, title: tip(it),
+        class: `cale${it.tentative ? ' is-tent' : ''}${it.warn ? ' is-warn' : ''}${b - a < 50 ? ' is-short' : ''}`,
+        style: `top:${a * CAL_PX}px;height:${Math.max(16, (b - a) * CAL_PX - 2)}px;left:calc(${col} * (100% - 6px) / ${g.cols});width:calc((100% - 6px) * ${g.cols - col === 1 ? 1 / g.cols : Math.min(1.7 / g.cols, (g.cols - col) / g.cols)} - 2px);z-index:${2 + col}`,
+        onclick: () => { if (!swallow()) openItem(it); },
+      },
+      hx('span', { class: 'cale__h', text: `${calH(it.t1)} – ${calH(it.t2)}` }),
+      hx('span', { class: 'cale__t', text: (it.warn ? '⚠ ' : '') + it.title }),
+      it.place ? hx('span', { class: 'cale__p', text: it.place }) : null,
+      it.people.length ? hx('span', { class: 'cale__p', text: it.people.join(', ') }) : null);
+      el.addEventListener('pointerdown', (e) => begin(e, it, 'move', el));
+      const rs = hx('span', { class: 'cale__rs', 'aria-hidden': 'true' });
+      rs.addEventListener('pointerdown', (e) => { e.stopPropagation(); begin(e, it, 'resize', el); });
+      el.append(rs);
+      return el;
+    }
+    function weekView(n) {
+      const ws = n === 7 ? calMonday(cur) : cur;
+      const we = dvAddDays(ws, n - 1);
+      const items = itemsIn(ws, we);
+      const t0 = dvToday();
+      const days = Array.from({ length: n }, (_, d) => dvAddDays(ws, d));
+      const strip = lanes(ws, n, items.filter(calAllDay), 5);
+      const timed = items.filter((it) => !calAllDay(it));
+      const nowMin = new Date().getHours() * 60 + new Date().getMinutes();
+      const col = (day) => {
+        const el = hx('div', {
+          class: `calk__col${day === t0 ? ' is-today' : ''}${calDow(day) >= 5 ? ' is-we' : ''}${hol(day) ? ' is-hol' : ''}`, 'data-day': day, 'data-timed': '1',
+          onclick: (e) => {
+            if (swallow() || e.target !== el) return;
+            const m = calSnap((e.clientY - el.getBoundingClientRect().top) / CAL_PX - 15);
+            newEvent({ day, t1: Math.max(0, Math.min(1380, m)), t2: Math.max(60, Math.min(1439, m + 60)) });
+          },
+        },
+        cols(timed.filter((it) => it.s === day).sort(cmp)).map(block),
+        day === t0 ? hx('div', { class: 'calk__now', style: `top:${nowMin * CAL_PX}px`, title: `Il est ${calH(calHM(nowMin))}` }) : null);
+        el.addEventListener('pointerdown', (e) => { if (e.target === el) begin(e, null, 'create', null); });
+        return el;
+      };
+      return hx('div', { class: `calk${n === 1 ? ' calk--day' : ''}`, style: `--n:${n}` },
+        hx('div', { class: 'calk__head' },
+          hx('span', { class: 'calk__gut', text: `S${calWeekNo(ws)}` }),
+          days.map((day) => hx('button', { type: 'button', class: `calk__day${day === t0 ? ' is-today' : ''}${calDow(day) >= 5 ? ' is-we' : ''}`, onclick: () => go('jour', day), title: calCap(calFmt(day)) },
+            hx('span', { text: calFmt(day, { weekday: n === 1 ? 'long' : 'short' }) }), hx('b', { text: String(Number(day.slice(8))) }), hol(day) ? hx('small', { text: hol(day) }) : null))),
+        hx('div', { class: 'calk__all' },
+          hx('span', { class: 'calk__gut', text: 'Journée' }),
+          hx('div', { class: 'calk__lanes', style: `--rows:${Math.max(1, strip.rows)}` },
+            days.map((day, d) => hx('div', {
+              class: 'calk__slot', 'data-day': day, style: `grid-column:${d + 1};grid-row:1/span ${Math.max(1, strip.rows)}`,
+              onclick: (e) => { if (!swallow() && e.target === e.currentTarget) newEvent({ day }); },
+            })),
+            strip.nodes)),
+        hx('div', { class: 'calk__scroll', 'data-cal-scroll': '' },
+          hx('div', { class: 'calk__grid', style: `height:${1440 * CAL_PX}px` },
+            hx('div', { class: 'calk__hours', 'aria-hidden': 'true' }, Array.from({ length: 23 }, (_, h) => hx('span', { style: `top:${(h + 1) * 60 * CAL_PX}px`, text: `${h + 1}h` }))),
+            days.map(col))));
+    }
+
+    /* ---------- Vue agenda : la liste des jours à venir ---------- */
+    function agendaView() {
+      const from = cur;
+      const to = dvAddDays(from, agendaDays - 1);
+      const items = itemsIn(from, to);
+      const t0 = dvToday();
+      const byDay = new Map();
+      const add = (d, x) => { if (!byDay.has(d)) byDay.set(d, []); if (x) byDay.get(d).push(x); };
+      items.forEach((it) => { for (let d = it.s < from ? from : it.s; d <= it.e && d <= to; d = dvAddDays(d, 1)) add(d, it); });
+      if (!off.has('holiday')) for (let d = from; d <= to; d = dvAddDays(d, 1)) if (calHoliday(d)) add(d, null);
+      const days = [...byDay.keys()].sort();
+      const rel = (d) => (d === t0 ? 'Aujourd\'hui' : d === dvAddDays(t0, 1) ? 'Demain' : d === dvAddDays(t0, -1) ? 'Hier' : '');
+      const row = (it, d) => {
+        const len = calDiff(it.s, it.e);
+        const time = calAllDay(it)
+          ? (len ? `Jour ${calDiff(it.s, d) + 1}/${len + 1}` : 'Journée')
+          : `${calH(it.t1)} – ${calH(it.t2)}`;
+        const kind = it.src === 'event' ? CAL_KINDS[it.kind] : it.src === 'task' ? 'Tâche' : it.src === 'quote' ? `Devis ${it.quote.number}${it.tentative ? ' · pas encore accepté' : ''}` : 'Facture à encaisser';
+        return hx('li', {}, hx('button', {
+          type: 'button', class: `cala__r${it.done ? ' is-done' : ''}${it.late ? ' is-late' : ''}${it.tentative ? ' is-tent' : ''}`, 'data-k': it.kind, onclick: () => openItem(it),
+        },
+        hx('span', { class: 'cala__time', text: time }),
+        hx('span', { class: 'cala__dot', 'aria-hidden': 'true' }),
+        hx('span', { class: 'cala__main' },
+          hx('span', { class: 'cala__t', text: pre(it) + it.title }),
+          hx('span', { class: 'cala__m', text: [kind, it.place, it.people.length ? it.people.join(', ') : ''].filter(Boolean).join(' · ') }),
+          it.warn ? hx('span', { class: 'cala__w', text: `⚠ ${it.warn}` }) : null)));
+      };
+      return hx('div', { class: 'cala' },
+        days.length ? days.map((d) => hx('section', { class: `cala__day${d === t0 ? ' is-today' : ''}` },
+          hx('h3', { class: 'cala__h' },
+            hx('button', { type: 'button', class: 'cala__date', onclick: () => go('jour', d) },
+              hx('b', { text: String(Number(d.slice(8))) }),
+              hx('span', {}, calFmt(d, { weekday: 'long' }), hx('br'), calFmt(d, d.slice(0, 4) === t0.slice(0, 4) ? { month: 'long' } : { month: 'long', year: 'numeric' }))),
+            rel(d) ? hx('em', { text: rel(d) }) : null,
+            calHoliday(d) && !off.has('holiday') ? hx('small', { text: calHoliday(d) }) : null),
+          hx('ol', { class: 'cala__l' }, byDay.get(d).sort((a, b) => Number(!calAllDay(a)) - Number(!calAllDay(b)) || String(a.t1 || '').localeCompare(String(b.t1 || '')) || cmp(a, b)).map((it) => row(it, d)))))
+          : hx('p', { class: 'td__empty', text: query ? `Rien ne correspond à « ${query} » sur cette période.` : 'Rien de prévu sur cette période.' }),
+        hx('button', { class: 'btn btn--ghost cala__more', type: 'button', onclick: () => { agendaDays += 60; render(); } }, `Afficher ${agendaDays + 60} jours`));
+    }
+
+    /* ---------- Navigation ---------- */
+    function go(v, d) {
+      view = v;
+      cur = d;
+      mini = d.slice(0, 7);
+      if (v !== 'agenda') agendaDays = 60;
+      persist();
+      render(true);
+    }
+    function step(dir) {
+      if (view === 'mois') cur = `${calShiftMonth(cur.slice(0, 7), dir)}-01`;
+      else if (view === 'semaine') cur = dvAddDays(narrow() ? cur : calMonday(cur), dir * (narrow() ? 3 : 7));
+      else if (view === 'jour') cur = dvAddDays(cur, dir);
+      else cur = dvAddDays(cur, dir * 30);
+      mini = cur.slice(0, 7);
+      render(true);
+    }
+    function periodTitle() {
+      if (view === 'mois') return calCap(calFmt(cur, { month: 'long', year: 'numeric' }));
+      if (view === 'jour') return calCap(calFmt(cur, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }));
+      if (view === 'agenda') return `À partir du ${calFmt(cur, { day: 'numeric', month: 'long', year: 'numeric' })}`;
+      const n = narrow() ? 3 : 7;
+      const a = n === 7 ? calMonday(cur) : cur;
+      const b = dvAddDays(a, n - 1);
+      const same = a.slice(0, 7) === b.slice(0, 7);
+      return `${calFmt(a, same ? { day: 'numeric' } : { day: 'numeric', month: 'short' })} – ${calFmt(b, { day: 'numeric', month: 'short', year: 'numeric' })}`;
+    }
+
+    /* ---------- Colonne de gauche : petit mois, personnes, calques, à venir, export ---------- */
+    function miniCal() {
+      const first = `${mini}-01`;
+      const start = calMonday(first);
+      const endD = dvAddDays(start, 41);
+      const busy = new Set();
+      itemsIn(start, endD).forEach((it) => {
+        for (let d = it.s < start ? start : it.s; d <= it.e && d <= endD; d = dvAddDays(d, 1)) busy.add(d);
+      });
+      const t0 = dvToday();
+      const selA = view === 'semaine' ? (narrow() ? cur : calMonday(cur)) : cur;
+      const selB = view === 'semaine' ? dvAddDays(selA, narrow() ? 2 : 6) : view === 'jour' ? cur : null;
+      return hx('div', { class: 'calmini' },
+        hx('div', { class: 'calmini__h' },
+          hx('button', { type: 'button', class: 'calmini__nav', 'aria-label': 'Mois précédent', onclick: () => { mini = calShiftMonth(mini, -1); renderSide(); } }, '‹'),
+          hx('button', { type: 'button', class: 'calmini__m', onclick: () => go('mois', first) }, calCap(calFmt(first, { month: 'long', year: 'numeric' }))),
+          hx('button', { type: 'button', class: 'calmini__nav', 'aria-label': 'Mois suivant', onclick: () => { mini = calShiftMonth(mini, 1); renderSide(); } }, '›')),
+        hx('div', { class: 'calmini__g' },
+          CAL_DOW.map((d) => hx('span', { class: 'calmini__dow', 'aria-hidden': 'true', text: d[0] })),
+          Array.from({ length: 42 }, (_, i) => {
+            const day = dvAddDays(start, i);
+            const inSel = selB && day >= selA && day <= selB;
+            return hx('button', {
+              type: 'button', 'aria-label': calCap(calFmt(day)),
+              class: `calmini__d${day.slice(0, 7) !== mini ? ' is-out' : ''}${day === t0 ? ' is-today' : ''}${inSel ? ' is-sel' : ''}${busy.has(day) ? ' is-busy' : ''}`,
+              onclick: () => go(view === 'mois' ? 'jour' : view, day),
+            }, String(Number(day.slice(8))));
+          })));
+    }
+    function upcoming() {
+      const t0 = dvToday();
+      const list = itemsIn(t0, dvAddDays(t0, 30)).filter((it) => it.src === 'event' || (it.src === 'quote' && !it.tentative) || (it.src === 'task' && !it.done))
+        .filter((it) => it.e >= t0).sort(cmp).slice(0, 6);
+      return hx('section', { class: 'cal__box' },
+        hx('h2', { class: 'cal__bh', text: 'À venir' }),
+        list.length ? hx('ol', { class: 'calup' }, list.map((it) => hx('li', {}, hx('button', { type: 'button', class: 'calup__r', 'data-k': it.kind, onclick: () => openItem(it) },
+          hx('span', { class: 'calup__d', text: `${it.s <= t0 ? 'Aujourd\'hui' : it.s === dvAddDays(t0, 1) ? 'Demain' : calCap(calFmt(it.s, { weekday: 'short', day: 'numeric', month: 'short' }))}${it.t1 && !calAllDay(it) ? ` · ${calH(it.t1)}` : ''}` }),
+          hx('span', { class: 'calup__t', text: pre(it) + it.title })))))
+          : hx('p', { class: 'cal__note', text: 'Rien de prévu dans les 30 prochains jours.' }));
+    }
+    function renderSide() {
+      const chip = (k, l) => hx('button', { class: 'chip', type: 'button', 'aria-pressed': String(who === k), onclick: () => { who = k; persist(); render(); } }, l);
+      put(side,
+        miniCal(),
+        hx('section', { class: 'cal__box' },
+          hx('h2', { class: 'cal__bh', text: 'Qui' }),
+          hx('div', { class: 'cal__chips', role: 'group', 'aria-label': 'Afficher le planning de' }, chip('all', 'Tout le monde'), team.map((n) => chip(n, n === me.name ? `${n} · moi` : n)))),
+        hx('section', { class: 'cal__box' },
+          hx('h2', { class: 'cal__bh', text: 'Calques' }),
+          hx('ul', { class: 'cal__layers' }, CAL_LAYERS.map(([k, l]) => hx('li', {}, hx('label', { class: 'cal__layer', 'data-k': k },
+            hx('input', { type: 'checkbox', checked: !off.has(k), onchange: (e) => { if (e.target.checked) off.delete(k); else off.add(k); persist(); render(); } }),
+            hx('i', { 'aria-hidden': 'true' }), hx('span', { text: l })))))),
+        upcoming(),
+        hx('section', { class: 'cal__box' },
+          hx('h2', { class: 'cal__bh', text: 'Dans votre agenda' }),
+          hx('p', { class: 'cal__note', text: 'Les événements et les devis acceptés, pour Google Agenda, Apple Calendrier ou Outlook.' }),
+          hx('button', { class: 'btn btn--ghost cal__exp', type: 'button', onclick: exportAll }, 'Télécharger (.ics)')),
+        hx('details', { class: 'cal__note cal__keys' }, hx('summary', { text: 'Raccourcis clavier' }),
+          hx('p', {}, hx('kbd', { text: '←' }), ' ', hx('kbd', { text: '→' }), ' avancer · ', hx('kbd', { text: 'T' }), ' aujourd\'hui · ',
+            hx('kbd', { text: 'M' }), ' ', hx('kbd', { text: 'S' }), ' ', hx('kbd', { text: 'J' }), ' ', hx('kbd', { text: 'A' }), ' mois, semaine, jour, agenda · ', hx('kbd', { text: 'N' }), ' nouvel événement · ', hx('kbd', { text: '/' }), ' chercher')));
+    }
+    function exportAll() {
+      const qs = quotes.filter((q) => q.event_date && ['accepted', 'invoiced', 'paid'].includes(q.status));
+      calDownload(calIcs(events, qs), 'bordzz-calendrier.ics');
+      toast(`${plural(events.length + qs.length, 'date exportée', 'dates exportées')}.`, true);
+    }
+
+    const search = hx('input', {
+      type: 'search', class: 'cal__q', placeholder: 'Chercher…', 'aria-label': 'Chercher dans le calendrier', autocomplete: 'off',
+      oninput: () => { query = search.value.trim().toLowerCase(); render(); },
+    });
+    put(tbar, search, hx('button', { class: 'btn btn--rec cal__new', type: 'button', onclick: () => newEvent({}) }, 'Nouvel événement'));
+
+    function render(moved = false) {
+      const sc = $('[data-cal-scroll]', main);
+      if (sc && !moved) lastScroll = sc.scrollTop;
+      const tools = hx('div', { class: 'cal__tools' },
+        hx('div', { class: 'cal__nav' },
+          hx('button', { class: 'chip', type: 'button', onclick: () => go(view, dvToday()) }, 'Aujourd\'hui'),
+          hx('button', { class: 'chip cal__arrow', type: 'button', 'aria-label': 'Période précédente', onclick: () => step(-1) }, '‹'),
+          hx('button', { class: 'chip cal__arrow', type: 'button', 'aria-label': 'Période suivante', onclick: () => step(1) }, '›'),
+          hx('h2', { class: 'cal__period', 'aria-live': 'polite', text: periodTitle() })),
+        hx('div', { class: 'cal__views', role: 'group', 'aria-label': 'Vue' },
+          CAL_VIEWS.map(([k, l]) => hx('button', { class: 'tab', type: 'button', 'aria-pressed': String(view === k), onclick: () => go(k, view === 'mois' && k !== 'mois' && cur.slice(0, 7) === dvToday().slice(0, 7) ? dvToday() : cur) }, l))));
+      const body = view === 'mois' ? monthView() : view === 'semaine' ? weekView(narrow() ? 3 : 7) : view === 'jour' ? weekView(1) : agendaView();
+      put(main, tools, query ? hx('p', { class: 'cal__filtered' }, `Filtré sur « ${query} » · `, hx('button', { class: 'link', type: 'button', onclick: () => { search.value = ''; query = ''; render(); } }, 'effacer')) : null, body);
+      main.dataset.view = view;
+      history.replaceState(null, '', `?calendrier&v=${view}&d=${cur}${location.hash}`);
+      renderSide();
+      const ns = $('[data-cal-scroll]', main);
+      if (ns) {
+        if (!moved && lastScroll != null) ns.scrollTop = lastScroll;
+        else {
+          // On arrive vers 8 h, ou un peu avant le premier rendez-vous de la période
+          const firsts = $$('.cale', ns).map((x) => parseFloat(x.style.top));
+          const m = Math.min(8 * 60 * CAL_PX - 12, ...(firsts.length ? [Math.min(...firsts) - 30 * CAL_PX] : []));
+          ns.scrollTop = Math.max(0, m);
+        }
+      }
+    }
+
+    /* ---------- La fenêtre d'un événement ---------- */
+    const opt = (v, l, c) => hx('option', { value: v, selected: v === (c ?? '') }, l);
+    const field = (label, input, cls = '') => hx('label', { class: `field field--paper ${cls}` }, hx('span', { text: label }), input);
+    function newEvent({ day, t1, t2, from } = {}) {
+      const d = day || (view === 'mois' ? (cur.slice(0, 7) === dvToday().slice(0, 7) ? dvToday() : `${cur.slice(0, 7)}-01`) : view === 'agenda' ? dvToday() : cur);
+      openEvent({
+        id: null, title: '', kind: 'tournage', start_day: d, end_day: d,
+        start_time: t1 != null ? calHM(t1) : null, end_time: t2 != null ? calHM(t2) : null,
+        place: '', notes: '', people: who !== 'all' ? [who] : [], repeat: '', repeat_until: null, skip_days: [], project_id: null, quote_id: null,
+        ...(from || {}),
+      });
+    }
+    function openEvent(ev, occ) {
+      const isNew = !ev.id;
+      const err = hx('small', { class: 'confirm__err', role: 'alert' });
+      const warn = hx('p', { class: 'cald__warn', role: 'status', hidden: true });
+      const title = hx('input', { type: 'text', name: 'title', maxlength: '200', required: true, value: ev.title, placeholder: 'Tournage du festival, réunion, rendu…' });
+      const kinds = hx('div', { class: 'cald__kinds', role: 'radiogroup', 'aria-label': 'Type' }, Object.entries(CAL_KINDS).map(([k, l]) => hx('label', { class: 'cald__kind', 'data-k': k },
+        hx('input', { type: 'radio', name: 'kind', value: k, checked: ev.kind === k, onchange: check }), hx('span', { text: l }))));
+      const allday = hx('input', { type: 'checkbox', name: 'allday', checked: !ev.start_time });
+      const sd = hx('input', { type: 'date', name: 'start_day', required: true, value: ev.start_day });
+      const ed = hx('input', { type: 'date', name: 'end_day', required: true, value: ev.end_day });
+      const st = hx('input', { type: 'time', name: 'start_time', step: '900', value: ev.start_time ? ev.start_time.slice(0, 5) : '10:00' });
+      const et = hx('input', { type: 'time', name: 'end_time', step: '900', value: ev.end_time ? ev.end_time.slice(0, 5) : '11:00' });
+      const times = [st, et];
+      const syncAll = () => { times.forEach((x) => { x.hidden = allday.checked; x.disabled = allday.checked; }); check(); };
+      allday.addEventListener('change', syncAll);
+      // Changer le début garde la durée
+      let lastSd = ev.start_day;
+      let lastSt = st.value;
+      sd.addEventListener('change', () => { if (isDay(sd.value) && isDay(lastSd) && isDay(ed.value)) ed.value = dvAddDays(ed.value, calDiff(lastSd, sd.value)); lastSd = sd.value; check(); });
+      st.addEventListener('change', () => {
+        if (st.value && lastSt && et.value && sd.value === ed.value) et.value = calHM(calMin(st.value) + Math.max(15, calMin(et.value) - calMin(lastSt)));
+        lastSt = st.value;
+        check();
+      });
+      [ed, et].forEach((x) => x.addEventListener('change', check));
+      const place = hx('input', { type: 'text', name: 'place', maxlength: '200', value: ev.place || '', placeholder: 'Adresse ou nom du lieu' });
+      const map = hx('a', { class: 'cald__map', target: '_blank', rel: 'noopener noreferrer', text: 'Voir sur la carte ↗' });
+      const syncMap = () => { const v = place.value.trim(); map.hidden = !v; map.href = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(v)}`; };
+      place.addEventListener('input', syncMap);
+      syncMap();
+      const names = [...new Set([...team, ...(ev.people || [])])];
+      const ppl = hx('div', { class: 'cald__ppl' }, names.map((n) => hx('label', { class: 'cald__p' },
+        hx('input', { type: 'checkbox', name: 'people', value: n, checked: (ev.people || []).includes(n), onchange: check }), hx('span', { text: n }))));
+      const rep = hx('select', { name: 'repeat' }, Object.entries(CAL_REPEAT).map(([k, l]) => opt(k, l, ev.repeat || '')));
+      const until = hx('input', { type: 'date', name: 'repeat_until', value: ev.repeat_until || '' });
+      const untilF = field('Jusqu\'au (facultatif)', until);
+      untilF.hidden = !ev.repeat;
+      rep.addEventListener('change', () => { untilF.hidden = !rep.value; });
+      const projOpts = projects.filter((p) => !p.delivered_at || p.id === ev.project_id);
+      const quoteOpts = quotes.filter((q) => !['cancelled', 'refused'].includes(q.status) || q.id === ev.quote_id);
+      const proj = hx('select', { name: 'project_id' }, opt('', 'Aucun', ev.project_id || ''), projOpts.map((p) => opt(p.id, `${p.title} · ${p.client_name}`, ev.project_id || '')));
+      const quo = hx('select', { name: 'quote_id' }, opt('', 'Aucun', ev.quote_id || ''), quoteOpts.map((q) => opt(q.id, `${q.number} · ${q.title || 'Sans titre'}`, ev.quote_id || '')));
+      // Choisir un devis : on reprend son titre, son lieu, ses dates (si rien n'est encore rempli)
+      quo.addEventListener('change', () => {
+        const q = quoteById(quo.value);
+        if (!q) return;
+        if (!title.value.trim()) title.value = q.title || '';
+        if (!place.value.trim() && q.event_place) { place.value = q.event_place; syncMap(); }
+        if (isNew && q.event_date) { sd.value = q.event_date; ed.value = q.event_end && q.event_end > q.event_date ? q.event_end : q.event_date; lastSd = sd.value; }
+        if (!proj.value && q.project_id && projOpts.some((p) => p.id === q.project_id)) proj.value = q.project_id;
+        check();
+      });
+      const notes = hx('textarea', { name: 'notes', rows: '4', maxlength: '4000', placeholder: 'Matériel, contact sur place, horaires d\'arrivée, liens…', value: ev.notes || '' });
+      const pj = ev.project_id && projects.find((p) => p.id === ev.project_id);
+      const qq = ev.quote_id && quoteById(ev.quote_id);
+
+      function check() {
+        const s = sd.value;
+        const e = ed.value || s;
+        if (!isDay(s) || !isDay(e) || e < s) { warn.hidden = true; return; }
+        const timed = !allday.checked && st.value && et.value;
+        const people = $$('input[name="people"]:checked', form).map((x) => x.value);
+        const kind = ($('input[name="kind"]:checked', form) || {}).value || 'autre';
+        const draft = { src: 'event', kind, s, e, t1: timed ? st.value : null, t2: timed ? et.value : null, people, ev: { id: ev.id || 'new' } };
+        const pool = build(s, e);
+        const cs = clashes(draft, pool);
+        const off2 = cs.filter((c) => c.off);
+        const busy = cs.filter((c) => !c.off);
+        const lines = [
+          ...off2.map((c) => `${c.both.join(', ')} ${c.both.length > 1 ? 'sont indisponibles' : 'est indisponible'} (« ${c.y.title} », ${calWhen(c.y.ev, c.y.occ).toLowerCase()}).`),
+          ...busy.map((c) => `${c.both.join(', ')} ${c.both.length > 1 ? 'sont' : 'est'} déjà sur « ${c.y.title} » (${calWhen(c.y.ev, c.y.occ).toLowerCase()}).`),
+        ];
+        // Le même jour qu'un devis accepté sans événement : petit rappel
+        warn.hidden = !lines.length;
+        put(warn, lines.length ? [hx('b', { text: 'Attention · ' }), lines.join(' ')] : null);
+      }
+
+      put(form,
+        hx('p', { class: 'cald__kick', text: isNew ? 'Nouvel événement' : `${CAL_KINDS[ev.kind] || 'Événement'}${ev.repeat ? ` · ${CAL_REPEAT[ev.repeat].toLowerCase()}` : ''}` }),
+        hx('h2', { id: 'cald-title', class: 'sr-only', text: isNew ? 'Nouvel événement' : ev.title }),
+        field('Titre', title, 'field--wide'),
+        hx('div', { class: 'field field--paper field--wide' }, hx('span', { text: 'Type' }), kinds),
+        hx('div', { class: 'cald__when' },
+          hx('label', { class: 'cald__all' }, allday, hx('span', { text: 'Toute la journée' })),
+          hx('div', { class: 'cald__row' }, hx('span', { class: 'cald__lbl', text: 'Début' }), sd, st),
+          hx('div', { class: 'cald__row' }, hx('span', { class: 'cald__lbl', text: 'Fin' }), ed, et),
+          hx('span', { class: 'tkd__quick' },
+            hx('button', { class: 'link', type: 'button', onclick: () => { ed.value = sd.value; check(); } }, 'un jour'),
+            hx('button', { class: 'link', type: 'button', onclick: () => { if (isDay(sd.value)) ed.value = dvAddDays(sd.value, 1); check(); } }, 'deux jours'),
+            hx('button', { class: 'link', type: 'button', onclick: () => { if (isDay(sd.value)) ed.value = dvAddDays(sd.value, 2); check(); } }, 'trois jours'),
+            hx('button', { class: 'link', type: 'button', onclick: () => { allday.checked = false; st.value = '09:00'; et.value = '18:00'; lastSt = st.value; syncAll(); } }, '9h – 18h'),
+            hx('button', { class: 'link', type: 'button', onclick: () => { allday.checked = false; st.value = '14:00'; et.value = '15:00'; lastSt = st.value; syncAll(); } }, 'une heure'))),
+        warn,
+        hx('div', { class: 'field field--paper field--wide' }, hx('span', {}, 'Qui ', hx('i', { text: '(personne de coché = toute l\'équipe)' })), ppl),
+        hx('div', { class: 'newp__grid' },
+          hx('div', { class: 'field field--paper' }, hx('span', { text: 'Lieu' }), place, map),
+          hx('div', {}, field('Répéter', rep), untilF),
+          field('Projet', proj),
+          field('Devis', quo)),
+        field('Notes', notes, 'field--wide'),
+        pj || qq ? hx('p', { class: 'dlg__p tkd__links' },
+          pj ? hx('a', { href: `?p=${pj.id}` }, 'Ouvrir le projet →') : null,
+          qq ? hx('a', { href: `?devis=${qq.id}` }, `Ouvrir le devis ${qq.number} →`) : null) : null,
+        ev.repeat && !isNew ? hx('p', { class: 'dlg__p tkd__by', text: `Événement répété depuis le ${calFmt(ev.start_day, { day: 'numeric', month: 'long', year: 'numeric' })} : les changements valent pour toute la série.` }) : null,
+        !isNew ? hx('p', { class: 'dlg__p tkd__by', text: `Créé${ev.created_by ? ` par ${ev.created_by}` : ''} le ${dvWhen(ev.created_at)}.` }) : null,
+        err,
+        hx('div', { class: 'confirm__actions tkd__acts cald__acts' },
+          !isNew ? hx('button', { class: 'btn btn--danger', type: 'button', onclick: () => askRemove(ev, occ) }, 'Supprimer') : null,
+          !isNew ? hx('button', { class: 'link cald__ics', type: 'button', title: 'Télécharger un fichier .ics de cet événement', onclick: () => calDownload(calIcs([ev], []), `bordzz-${ev.start_day}.ics`) }, '.ics') : null,
+          !isNew ? hx('button', { class: 'link cald__dup', type: 'button', onclick: () => duplicate(ev) }, 'Dupliquer') : null,
+          hx('button', { class: 'btn btn--ghost', value: 'cancel', formnovalidate: true }, 'Annuler'),
+          hx('button', { class: 'btn btn--rec', type: 'button', onclick: () => save(ev, err) }, isNew ? 'Ajouter' : 'Enregistrer')));
+      title.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); save(ev, err); } });
+      syncAll();
+      if (!dlg.open) dlg.showModal();
+      title.focus();
+      if (!isNew) history.replaceState(null, '', `${location.pathname}${location.search}#e${ev.id}`);
+    }
+    function duplicate(ev) {
+      const { id, created_at, updated_at, created_by, ...rest } = ev;
+      openEvent({ ...rest, id: null, skip_days: [], title: ev.title });
+      toast('Copie prête : changez la date, puis « Ajouter ».', true);
+    }
+    async function save(ev, err) {
+      const fd = new FormData(form);
+      const msg = (m) => { err.textContent = m; };
+      const title = String(fd.get('title') || '').trim().replace(/\s+/g, ' ').slice(0, 200);
+      if (!title) return msg('Il faut un titre.');
+      const all = !!fd.get('allday');
+      const row = {
+        title,
+        kind: String(fd.get('kind') || 'autre'),
+        start_day: String(fd.get('start_day') || ''),
+        end_day: String(fd.get('end_day') || '') || String(fd.get('start_day') || ''),
+        start_time: all ? null : String(fd.get('start_time') || '') || null,
+        end_time: all ? null : String(fd.get('end_time') || '') || null,
+        place: String(fd.get('place') || '').trim().slice(0, 200),
+        notes: String(fd.get('notes') || '').trim().slice(0, 4000),
+        people: fd.getAll('people').map(String),
+        repeat: String(fd.get('repeat') || ''),
+        repeat_until: String(fd.get('repeat') || '') ? (String(fd.get('repeat_until') || '') || null) : null,
+        project_id: String(fd.get('project_id') || '') || null,
+        quote_id: String(fd.get('quote_id') || '') || null,
+      };
+      if (!isDay(row.start_day) || !isDay(row.end_day)) return msg('Indiquez les dates de début et de fin.');
+      if (row.end_day < row.start_day) return msg('La fin est avant le début.');
+      if (calDiff(row.start_day, row.end_day) > 366) return msg('Un événement dure au plus un an.');
+      if (!all && (!row.start_time || !row.end_time)) return msg('Indiquez les heures, ou cochez « Toute la journée ».');
+      if (!all && row.start_day === row.end_day && calMin(row.end_time) <= calMin(row.start_time)) return msg('L\'heure de fin est avant l\'heure de début.');
+      if (row.repeat_until && row.repeat_until < row.start_day) return msg('La répétition s\'arrête avant le premier jour.');
+      if (!row.repeat) row.skip_days = [];
+      dlg.close();
+      if (!ev.id) {
+        const at = new Date().toISOString();
+        const ok = await insertEv({ id: crypto.randomUUID(), ...row, skip_days: [], created_by: me.name || '', created_at: at, updated_at: at });
+        if (ok) toast(`« ${excerpt(title, 40)} » ajouté au calendrier.`, true);
+      } else {
+        await patchEv(ev, row);
+      }
+    }
+    function askRemove(ev, occ) {
+      if (!ev.repeat || !occ) {
+        if (!window.confirm(`Supprimer « ${ev.title} » ? C'est définitif.`)) return;
+        dlg.close();
+        removeEv(ev);
+        return;
+      }
+      // Événement répété : ce jour-là seulement, ou toute la série
+      const acts = $('.cald__acts', form);
+      put(acts,
+        hx('span', { class: 'cald__ask', text: 'Supprimer :' }),
+        hx('button', { class: 'btn btn--ghost', type: 'button', onclick: async () => { dlg.close(); if (await patchEv(ev, { skip_days: [...ev.skip_days, occ].sort() })) toast(`Retiré le ${calFmt(occ)}.`, true); } }, `Le ${calFmt(occ, { day: 'numeric', month: 'short' })} seulement`),
+        hx('button', { class: 'btn btn--danger', type: 'button', onclick: () => { if (!window.confirm(`Supprimer toute la série « ${ev.title} » ? C'est définitif.`)) return; dlg.close(); removeEv(ev); } }, 'Toute la série'),
+        hx('button', { class: 'btn btn--ghost', value: 'cancel', formnovalidate: true }, 'Annuler'));
+    }
+
+    /* ---------- La fenêtre d'une tâche, d'un devis, d'une facture (lecture, avec un lien) ---------- */
+    function openItem(it) {
+      if (it.src === 'event') { openEvent(it.ev, it.occ); return; }
+      const p = (text, cls = '') => hx('p', { class: `dlg__p ${cls}`, text });
+      let kick = '';
+      let lines = [];
+      let acts = [];
+      if (it.src === 'task') {
+        const t = it.task;
+        kick = `Tâche${t.label && TK_LABELS[t.label] ? ` · ${TK_LABELS[t.label]}` : ''}`;
+        lines = [
+          p(`Échéance : ${calFmt(t.due, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}${it.late ? ' · en retard' : ''}`, it.late ? 'cald__late' : ''),
+          p(`Pour : ${t.assignee || 'personne en particulier'} · colonne « ${(TK_COLS.find(([k]) => k === t.status) || [, ''])[1]} »`),
+          t.notes ? p(excerpt(t.notes, 400), 'cald__notes') : null,
+          p('Glissez la tâche sur un autre jour du calendrier pour changer son échéance.', 'tkd__by'),
+        ];
+        acts = [
+          hx('button', {
+            class: 'btn btn--ghost', type: 'button',
+            onclick: async () => {
+              const done = t.status !== 'done';
+              const ch = { status: done ? 'done' : 'todo', done_at: done ? new Date().toISOString() : null, updated_at: new Date().toISOString() };
+              dlg.close();
+              const before = { ...t };
+              Object.assign(t, ch);
+              render();
+              const { error } = await sb.from('team_tasks').update(ch).eq('id', t.id);
+              if (error) { Object.assign(t, before); render(); toast(fr(error)); }
+            },
+          }, t.status === 'done' ? 'Remettre à faire' : 'Marquer comme faite'),
+          hx('a', { class: 'btn btn--rec', href: `?taches#t${t.id}` }, 'Ouvrir la carte'),
+        ];
+      } else if (it.src === 'quote') {
+        const q = it.quote;
+        kick = `Devis ${q.number} · ${(DV_STATUS[q.status] || [q.status])[0]}`;
+        lines = [
+          p(calWhen({ start_day: it.s, end_day: it.e })),
+          q.event_place ? p(`Lieu : ${q.event_place}`) : null,
+          q.event_note ? p(q.event_note) : null,
+          clientOf(q) ? p(`Client : ${clientOf(q)}`) : null,
+          it.tentative ? p('Le devis n\'est pas encore accepté : la date n\'est pas confirmée.', 'cald__late') : null,
+          p('Cette date vient du devis : pour la changer, modifiez le devis. Pour prévoir l\'équipe, le matériel et les horaires, créez un événement.', 'tkd__by'),
+        ];
+        const linked = events.find((ev) => ev.quote_id === q.id);
+        acts = [
+          linked ? hx('button', { class: 'btn btn--ghost', type: 'button', onclick: () => openEvent(linked) }, 'Voir l\'événement lié')
+            : hx('button', { class: 'btn btn--ghost', type: 'button', onclick: () => newEvent({ from: { title: q.title || '', start_day: q.event_date, end_day: it.e, place: q.event_place || '', quote_id: q.id, project_id: projects.some((x) => x.id === q.project_id) ? q.project_id : null, notes: q.event_note || '' } }) }, 'Créer un événement'),
+          hx('a', { class: 'btn btn--rec', href: `?devis=${q.id}` }, 'Ouvrir le devis'),
+        ];
+      } else {
+        const i = it.inv;
+        const q = quoteById(i.quote_id);
+        kick = DV_KIND[i.kind] || 'Facture';
+        lines = [
+          p(`${eur(i.total)} à recevoir le ${calFmt(i.due, { day: 'numeric', month: 'long', year: 'numeric' })}${it.late ? ' · en retard' : ''}`, it.late ? 'cald__late' : ''),
+          q ? p(`${q.number} · ${q.title || 'Sans titre'}${clientOf(q) ? ` · ${clientOf(q)}` : ''}`) : null,
+        ];
+        acts = [hx('a', { class: 'btn btn--rec', href: `?devis=${i.quote_id}` }, 'Ouvrir le devis')];
+      }
+      put(form,
+        hx('p', { class: 'cald__kick', 'data-k': it.kind, text: kick }),
+        hx('h2', { id: 'cald-title', class: 'cald__h', text: it.src === 'invoice' ? it.inv.number : it.src === 'quote' ? (it.quote.title || 'Sans titre') : it.task.title }),
+        lines,
+        hx('div', { class: 'confirm__actions cald__acts' }, hx('button', { class: 'btn btn--ghost', value: 'cancel', formnovalidate: true }, 'Fermer'), acts));
+      if (!dlg.open) dlg.showModal();
+    }
+    dlg.addEventListener('close', () => {
+      if (/^#e/.test(location.hash)) history.replaceState(null, '', location.pathname + location.search);
+    });
+
+    /* ---------- Clavier ---------- */
+    document.addEventListener('keydown', (e) => {
+      if (dlg.open || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.target.closest && e.target.closest('input, textarea, select, [contenteditable]')) {
+        if (e.key === 'Escape' && e.target === search) { search.value = ''; query = ''; search.blur(); render(); }
+        return;
+      }
+      const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+      if (k === 'ArrowLeft') step(-1);
+      else if (k === 'ArrowRight') step(1);
+      else if (k === 't') go(view, dvToday());
+      else if (k === 'm') go('mois', cur);
+      else if (k === 's') go('semaine', cur);
+      else if (k === 'j') go('jour', cur);
+      else if (k === 'a') go('agenda', cur);
+      else if (k === 'n') newEvent({});
+      else if (k === '/') search.focus();
+      else return;
+      e.preventDefault();
+    });
+
+    render(true);
+    // Arrivée sur un événement précis (#e…, depuis « À faire »)
+    const target = /^#e([0-9a-f-]{36})$/i.exec(location.hash);
+    const tev = target && events.find((x) => x.id === target[1]);
+    if (tev) openEvent(tev, isDay(params.get('d')) ? params.get('d') : tev.start_day);
+    // Retour sur l'onglet : on recharge (les autres ont peut-être changé le planning)
+    document.addEventListener('visibilitychange', async () => {
+      if (document.visibilityState !== 'visible' || dlg.open || drag) return;
+      try { await load(); render(); } catch (e) { /* on garde l'affichage */ }
+    });
+    // L'heure avance : la ligne rouge suit (et le jour change à minuit)
+    setInterval(() => { if (!dlg.open && !drag && document.visibilityState === 'visible' && view !== 'mois' && view !== 'agenda') render(); }, 5 * 60000);
   }
 
   /* ---------- Demandes reçues par le formulaire du site ---------- */
@@ -6104,7 +7167,7 @@
       return;
     }
     // L'équipe : le même menu partout ; « À faire » est l'accueil
-    const page = PID ? 'projets' : ['portfolio', 'stats', 'bilan', 'devis', 'demandes', 'projets', 'taches'].find((k) => params.has(k)) || 'today';
+    const page = PID ? 'projets' : ['portfolio', 'stats', 'bilan', 'devis', 'demandes', 'projets', 'taches', 'calendrier'].find((k) => params.has(k)) || 'today';
     mountNav(page, me);
     // Les pastilles du menu (les pages « À faire », « Projets » et « Demandes » les remplissent elles-mêmes)
     if (PID || !['today', 'projets', 'demandes'].includes(page)) teamLoad(sb, me).then(navCounts).catch(() => {});
@@ -6116,6 +7179,7 @@
     else if (page === 'demandes') startRequests(sb, me);
     else if (page === 'projets') startTeamProjects(sb, me);
     else if (page === 'taches') startTasks(sb, me);
+    else if (page === 'calendrier') startCalendar(sb, me);
     else startToday(sb, me);
   }
 

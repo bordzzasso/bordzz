@@ -2762,6 +2762,47 @@ grant select, insert, update, delete on public.team_tasks to authenticated;
 drop policy if exists team_tasks_team on public.team_tasks;
 create policy team_tasks_team on public.team_tasks for all to authenticated using (public.is_team()) with check (public.is_team());
 
+-- ==========================================================================
+-- Calendrier de l'équipe (espace : ?calendrier)
+-- Un événement dure un ou plusieurs jours, toute la journée (heures vides) ou
+-- sur un créneau. « people » : qui est concerné (vide = toute l'équipe).
+-- Répétition : chaque semaine, toutes les 2 semaines, chaque mois, chaque
+-- année, jusqu'à une date (ou sans fin) ; « skip_days » : les jours retirés
+-- d'une série. Le calendrier affiche aussi, sans les copier ici, les
+-- échéances des tâches, les dates des devis, les échéances des factures.
+-- Jamais visible des clients.
+-- ==========================================================================
+create table if not exists public.team_events (
+  id uuid primary key default gen_random_uuid(),
+  title text not null check (length(title) between 1 and 200),
+  kind text not null default 'autre' check (kind in ('tournage', 'montage', 'rdv', 'livraison', 'indispo', 'autre')),
+  start_day date not null,
+  end_day date not null,
+  start_time time,
+  end_time time,
+  place text not null default '' check (length(place) <= 200),
+  notes text not null default '' check (length(notes) <= 4000),
+  people text[] not null default '{}' check (cardinality(people) <= 20),
+  repeat text not null default '' check (repeat in ('', 'week', '2weeks', 'month', 'year')),
+  repeat_until date,
+  skip_days date[] not null default '{}' check (cardinality(skip_days) <= 400),
+  project_id uuid references public.projects(id) on delete set null,
+  quote_id uuid references public.quotes(id) on delete set null,
+  created_by text not null default '' check (length(created_by) <= 120),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  check (end_day >= start_day and end_day - start_day <= 366),
+  check ((start_time is null) = (end_time is null)),
+  check (start_time is null or end_day > start_day or end_time > start_time),
+  check (repeat_until is null or repeat_until >= start_day)
+);
+create index if not exists team_events_days on public.team_events (start_day, end_day);
+alter table public.team_events enable row level security;
+revoke all on public.team_events from anon, authenticated;
+grant select, insert, update, delete on public.team_events to authenticated;
+drop policy if exists team_events_team on public.team_events;
+create policy team_events_team on public.team_events for all to authenticated using (public.is_team()) with check (public.is_team());
+
 create or replace function public.contact_request(p jsonb) returns jsonb
 language plpgsql security definer set search_path = public, extensions as $$
 declare

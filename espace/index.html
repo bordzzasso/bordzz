@@ -24,9 +24,9 @@
   <link rel="icon" href="../assets/logo/favicon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="../apple-touch-icon.png">
   <link rel="stylesheet" href="../assets/fonts/martian-mono.css">
-  <link rel="stylesheet" href="espace.css?v=24">
+  <link rel="stylesheet" href="espace.css?v=25">
   <script src="../js/config.js?v=2026-12-03" defer></script>
-  <script src="espace.js?v=35" defer></script>
+  <script src="espace.js?v=36" defer></script>
 </head>
 <body>
   <p class="toast" data-toast role="alert" hidden></p>
@@ -37,6 +37,7 @@
     <ul class="tnav__list">
       <li><a href="./" data-tnav-item="today">À faire <b class="tnav__n" data-tnav-count="today" hidden></b></a></li>
       <li><a href="?taches" data-tnav-item="taches">Tâches <b class="tnav__n tnav__n--soft" data-tnav-count="taches" hidden></b></a></li>
+      <li><a href="?calendrier" data-tnav-item="calendrier">Calendrier <b class="tnav__n tnav__n--soft" data-tnav-count="calendrier" hidden></b></a></li>
       <li><a href="?projets" data-tnav-item="projets">Projets</a></li>
       <li><a href="?devis" data-tnav-item="devis">Devis et factures</a></li>
       <li><a href="?demandes" data-tnav-item="demandes">Demandes du site <b class="tnav__n" data-tnav-count="demandes" hidden></b></a></li>
@@ -137,6 +138,25 @@
 
   <dialog class="confirm confirm--wide tkd" data-tk-dlg aria-labelledby="tkd-title">
     <form method="dialog" data-tk-form novalidate></form>
+  </dialog>
+
+  <!-- ==================== Calendrier de l'équipe ==================== -->
+  <section class="hub cal" data-screen="calendrier" hidden aria-labelledby="cal-title">
+    <header class="top top--hub cal__top">
+      <a class="top__logo" href="../" aria-label="BORDZZ"><span class="top__mark" aria-hidden="true"></span></a>
+      <div class="top__title"><p class="top__client" data-cal-kicker>Espace équipe</p><h1 id="cal-title" data-cal-title>Calendrier</h1></div>
+      <div class="cal__bar" data-cal-bar></div>
+    </header>
+    <div class="cal__wrap">
+      <aside class="cal__side" data-cal-side aria-label="Mois, calques et personnes"></aside>
+      <div class="cal__main" data-cal>
+        <p class="st__state">Chargement…</p>
+      </div>
+    </div>
+  </section>
+
+  <dialog class="confirm confirm--wide tkd cald" data-cal-dlg aria-labelledby="cald-title">
+    <form method="dialog" data-cal-form novalidate></form>
   </dialog>
 
   <!-- ==================== Demandes reçues par le formulaire du site ==================== -->
