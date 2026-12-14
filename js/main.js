@@ -601,8 +601,11 @@
     syncVideo();
   }
 
+  // La vidéo d'un projet : data-video (la carte mène à la page du projet), sinon l'adresse du lien
+  const videoOf = (a) => a.dataset.video || a.getAttribute('href');
+
   function openPlayer(a) {
-    const emb = embedFor(a.getAttribute('href'));
+    const emb = embedFor(videoOf(a));
     if (emb && emb.type === 'link') {
       window.open(emb.src, '_blank', 'noopener');
       return;
@@ -687,7 +690,10 @@
       b.type = 'button';
       b.className = 'endcard__next';
       b.textContent = `${$('.project__title', next).textContent.replace(/\s+/g, ' ').trim()} →`;
-      b.addEventListener('click', () => openPlayer(next));
+      b.addEventListener('click', () => {
+        if (next.dataset.video) window.location.href = next.href; // page du projet suivant
+        else openPlayer(next);
+      });
       kids.push(b);
     }
     const row = document.createElement('div');
@@ -706,9 +712,10 @@
     write.className = 'chip';
     write.textContent = tr('Un projet comme ça ? Écrivez-nous', 'A project like this? Get in touch');
     write.addEventListener('click', () => {
-      player.close();
       const c = $('#contact');
-      if (c) c.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth' });
+      if (!c) { window.location.href = tr('/#contact', '/en#contact'); return; }
+      player.close();
+      c.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth' });
       const f = $('[data-qform] input[name="name"]');
       if (f) setTimeout(() => f.focus({ preventScroll: true }), reduced ? 0 : 700);
     });
@@ -781,8 +788,8 @@
   // À l'arrivée par un tel lien, on ouvre le projet au bon moment
   function openFromHash() {
     const m = location.hash.match(/^#p=(\d+)(?:&v=(\d+))?(?:&t=([\d.]+))?/);
-    if (!m || !list || !player || player.open) return;
-    const a = $$('.project__link', list).find((l) => $('.project__n', l).textContent.trim() === m[1]);
+    if (!m || !player || player.open) return;
+    const a = $$('.project__link').find((l) => $('.project__n', l).textContent.trim() === m[1]);
     if (!a) return;
     openPlayer(a);
     if (m[2] && reel) showReel(Number(m[2]) - 1);
@@ -795,13 +802,27 @@
     }
   }
 
-  if (list && player) {
-    list.addEventListener('click', (e) => {
-      const a = e.target.closest('.project__link');
-      if (!a) return;
-      e.preventDefault();
-      openPlayer(a);
-    });
+  // Page d'un projet : sa carte dans la liste porte aria-current="page"
+  const current = $('.project__link[aria-current="page"]');
+
+  if (player) {
+    // Ancienne liste (le lien est la vidéo elle-même) : on ouvre le lecteur ; sinon le lien mène à la page du projet
+    if (list) {
+      list.addEventListener('click', (e) => {
+        const a = e.target.closest('.project__link');
+        if (!a || a.dataset.video) return;
+        e.preventDefault();
+        openPlayer(a);
+      });
+    }
+    // Boutons « Regarder » des pages projet : data-play = numéro de la vidéo (0 = la première)
+    $$('[data-play]').forEach((b) => b.addEventListener('click', (e) => {
+      if (!current) return;
+      e.preventDefault(); // sans JavaScript, le lien ouvre simplement la vidéo
+      openPlayer(current);
+      const k = Number(b.dataset.play) || 0;
+      if (k && reel) showReel(k);
+    }));
     $('[data-player-close]').addEventListener('click', () => player.close());
     player.addEventListener('click', (e) => { if (e.target === player) player.close(); });
     player.addEventListener('close', () => {

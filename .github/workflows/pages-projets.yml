@@ -1,4 +1,5 @@
-# Refait les pages projet (bordzz.fr/projets/<id>/) quand le portfolio change.
+# Refait les pages projet (bordzz.fr/projets/<id>/ et, en anglais, bordzz.fr/projects/<id>/)
+# quand le portfolio change.
 # La publication depuis l'espace (onglet Portfolio) modifie data/portfolio.json :
 # cette tâche lance alors tools/build-projects.mjs et enregistre le résultat
 # (pages, sitemap.xml, llms.txt). Rien à faire à la main.
@@ -11,6 +12,7 @@ on:
     paths:
       - data/portfolio.json
       - tools/build-projects.mjs
+      - supabase/functions/portfolio/index.ts
   workflow_dispatch:
 
 permissions:
@@ -41,12 +43,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if git diff --quiet && [ -z "$(git ls-files --others --exclude-standard projets)" ]; then
+          if git diff --quiet && [ -z "$(git ls-files --others --exclude-standard projets projects)" ]; then
             echo "Pages déjà à jour."; exit 0
           fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -A projets sitemap.xml llms.txt
+          git add -A projets projects sitemap.xml llms.txt
           git commit -m "Pages projet mises à jour depuis le portfolio"
           git push
           # Une modification enregistrée par cette tâche ne relance pas toujours GitHub Pages : on le demande

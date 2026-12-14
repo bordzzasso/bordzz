@@ -43,9 +43,11 @@ const PUBLISHABLE_KEY = 'sb_publishable_UoXdh83BVdcrNAyElKsNZg_bumTt2WS';
 export const CATEGORIES = { aftermovie: 'Aftermovie', clip: 'Clip', festival: 'Festival', concert: 'Concert', sport: 'Sport' };
 // Les mots de la liste selon la langue de la page
 export const WORDS = {
-  fr: { play: 'Lecture', cats: CATEGORIES },
-  en: { play: 'Play', cats: { ...CATEGORIES, clip: 'Music video' } },
+  fr: { play: 'Lecture', view: 'Voir', dir: 'projets', cats: CATEGORIES },
+  en: { play: 'Play', view: 'View', dir: 'projects', cats: { ...CATEGORIES, clip: 'Music video' } },
 };
+// Adresse de la page d'un projet (fabriquée par tools/build-projects.mjs) : projets/<id>/ (fr), projects/<id>/ (en)
+export const projectPath = (p, lang = 'fr') => `${(WORDS[lang] || WORDS.fr).dir}/${p.id}/`;
 const MB = 1048576;
 export const LIMITS = { video: 25 * MB, preview: 4 * MB, image: 3 * MB };
 const VIDEO_DIR = 'assets/video/projects/';
@@ -123,7 +125,8 @@ export function renderProjects(projects, lang = 'fr') {
     const aboutText = lang === 'en' ? p.about_en : p.about;
     const about = aboutText ? `          <p class="project__about" hidden>${esc(aboutText)}</p>\n` : '';
     return `        <li class="project" data-category="${esc(p.category)}" data-reveal>\n`
-      + `          <a class="project__link" href="${esc(v0.src)}" data-cursor="${w.play}">\n`
+      // Un clic mène à la page du projet ; data-video sert au lecteur (liens « moment précis » #p=…)
+      + `          <a class="project__link" href="${esc(projectPath(p, lang))}" data-video="${esc(v0.src)}" data-cursor="${w.view}">\n`
       + `            <span class="project__n">${String(i + 1).padStart(3, '0')}</span>\n`
       + `            <span class="project__media">${media}</span>\n`
       + `            <span class="project__title" data-split>${esc(p.title)}</span>\n`

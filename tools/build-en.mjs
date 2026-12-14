@@ -189,6 +189,9 @@ let html = readFileSync(SRC, 'utf8');
 const { projects } = JSON.parse(readFileSync(`${root}data/portfolio.json`, 'utf8'));
 if (injectProjects(html, projects) !== html) fail('La liste des projets de index.html ne correspond pas à data/portfolio.json.');
 
+// La liste des projets est mise de côté (elle est refaite en anglais juste après)
+const pA = html.indexOf(START); const pB = html.indexOf(END);
+html = `${html.slice(0, pA + START.length)}\n        ${html.slice(pB)}`;
 for (const [fr, en, n = 1] of T) {
   const count = html.split(fr).length - 1;
   if (count !== n) fail(`Texte introuvable dans index.html (${count} fois au lieu de ${n}) — a-t-il changé ? Ajuster sa ligne dans tools/build-en.mjs :\n  ${fr}`);

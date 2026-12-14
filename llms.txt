@@ -21,11 +21,11 @@
 Une page par projet, avec les vidéos :
 
 <!-- projets:start -->
-- [Les Ardentes // Aftermovie](https://bordzz.fr/projets/les-ardentes/) : Aftermovie du festival Les Ardentes, à Liège (Belgique), l'un des grands rendez-vous hip-hop d'Europe. Tourné pour un média.
-- [Pagaille // Aftermovie](https://bordzz.fr/projets/pagaille/) : Pagaille Festival : l'aftermovie officiel du festival et sa version courte, tournés pour le festival et pour un média.
-- [So La Lune // Concert](https://bordzz.fr/projets/so-la-lune/) : Captation du concert du rappeur So La Lune : un projet de l'association, filmé par BORDZZ.
-- [The Weeknd // Concert](https://bordzz.fr/projets/the-weeknd/) : Concert de The Weeknd à l'Allianz Riviera, à Nice : pour les réseaux sociaux du stade, l'aftermovie du concert et six vidéos courtes.
-- [63KLUF // Concert](https://bordzz.fr/projets/63kluf/) : Captation du concert de 63KLUF : un projet de l'association, filmé par BORDZZ.
+- [Les Ardentes // Aftermovie](https://bordzz.fr/projets/les-ardentes/) : Aftermovie du festival Les Ardentes, à Liège (Belgique), l'un des grands rendez-vous hip-hop d'Europe. Tourné pour un média. (English: https://bordzz.fr/projects/les-ardentes/)
+- [Pagaille // Aftermovie](https://bordzz.fr/projets/pagaille/) : Pagaille Festival : l'aftermovie officiel du festival et sa version courte, tournés pour le festival et pour un média. (English: https://bordzz.fr/projects/pagaille/)
+- [So La Lune // Concert](https://bordzz.fr/projets/so-la-lune/) : Captation du concert du rappeur So La Lune : un projet de l'association, filmé par BORDZZ. (English: https://bordzz.fr/projects/so-la-lune/)
+- [The Weeknd // Concert](https://bordzz.fr/projets/the-weeknd/) : Concert de The Weeknd à l'Allianz Riviera, à Nice : pour les réseaux sociaux du stade, l'aftermovie du concert et six vidéos courtes. (English: https://bordzz.fr/projects/the-weeknd/)
+- [63KLUF // Concert](https://bordzz.fr/projets/63kluf/) : Captation du concert de 63KLUF : un projet de l'association, filmé par BORDZZ. (English: https://bordzz.fr/projects/63kluf/)
 <!-- projets:end -->
 
 ## Pages
