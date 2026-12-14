@@ -168,7 +168,11 @@ function page(p, i, lang) {
 
   const shots = vids.map((v, k) => `        <li data-reveal style="--d:${(Math.min(k, 5) * 0.06).toFixed(2)}s">
           <a class="pj-shot" href="/${esc(v.src)}" data-play="${k}" data-cursor="${t.play}">
-            <span class="pj-shot__media"><img src="/${esc(poster(v))}" alt="" loading="${k < 2 ? 'eager' : 'lazy'}" decoding="async"><span class="pj-shot__play" aria-hidden="true">▶</span></span>
+            <span class="pj-shot__media">${k === 0
+    // Le film principal est une vraie vidéo dans la page (Google n'indexe une vidéo que si la page la contient) ;
+    // rien ne se charge avant le clic, qui ouvre le lecteur plein écran
+    ? `<video src="/${esc(v.src)}" poster="/${esc(poster(v))}" preload="none" playsinline muted title="${esc(many ? `${name} — ${v.label}` : plain)}"></video>`
+    : `<img src="/${esc(poster(v))}" alt="" loading="${k < 2 ? 'eager' : 'lazy'}" decoding="async">`}<span class="pj-shot__play" aria-hidden="true">▶</span></span>
             <span class="pj-shot__n">${pad(k + 1)}</span>
             <span class="pj-shot__title">${esc(v.label)}</span>
             <span class="pj-shot__meta">${esc(cat)} · ${esc(p.year)}</span>
