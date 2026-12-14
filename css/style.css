@@ -1101,6 +1101,50 @@ html.player-open { overflow: hidden; scrollbar-gutter: stable; }
   .reel__strip { margin: 0 calc(var(--gutter) * -1); padding-inline: var(--gutter); }
 }
 
+/* Questions fréquentes (mêmes textes dans le JSON-LD FAQPage de la page) */
+.faq { margin: clamp(56px, 7vw, 104px) 0 0; max-width: 980px; }
+.faq__title {
+  margin: 0 0 12px;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+.faq__title::before { content: "[ "; opacity: 0.5; }
+.faq__title::after { content: " ]"; opacity: 0.5; }
+.faq__list { border-top: 1px dashed var(--ink); }
+.faq__item { border-bottom: 1px dashed var(--ink); }
+.faq__item summary {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 16px;
+  align-items: baseline;
+  padding: 14px 0;
+  font-size: clamp(13px, 1.2vw, 15px);
+  font-weight: 700;
+  line-height: 1.4;
+  list-style: none;
+  cursor: pointer;
+}
+.faq__item summary::-webkit-details-marker { display: none; }
+.faq__item summary::after {
+  content: "+";
+  font-weight: 400;
+  font-size: 1.2em;
+  line-height: 1;
+  transition: transform 0.3s var(--ease, ease);
+}
+.faq__item[open] summary::after { transform: rotate(45deg); }
+.faq__item summary:focus-visible { outline: 1px solid currentColor; outline-offset: 4px; }
+.faq__item p {
+  margin: 0;
+  padding: 0 3ch 16px 0;
+  max-width: 72ch;
+  font-size: 12.5px;
+  line-height: 1.6;
+  opacity: 0.85;
+}
+
 /* ---------- 04 Contact ---------- */
 .contact__grid {
   display: grid;

@@ -12,4 +12,26 @@
     <xhtml:link rel="alternate" hreflang="fr" href="https://bordzz.fr/"/>
     <xhtml:link rel="alternate" hreflang="en" href="https://bordzz.fr/en"/>
   </url>
+  <!-- projets:start -->
+  <url>
+    <loc>https://bordzz.fr/projets/les-ardentes/</loc>
+    <lastmod>2026-12-03</lastmod>
+  </url>
+  <url>
+    <loc>https://bordzz.fr/projets/pagaille/</loc>
+    <lastmod>2026-12-03</lastmod>
+  </url>
+  <url>
+    <loc>https://bordzz.fr/projets/so-la-lune/</loc>
+    <lastmod>2026-12-03</lastmod>
+  </url>
+  <url>
+    <loc>https://bordzz.fr/projets/the-weeknd/</loc>
+    <lastmod>2026-12-03</lastmod>
+  </url>
+  <url>
+    <loc>https://bordzz.fr/projets/63kluf/</loc>
+    <lastmod>2026-12-03</lastmod>
+  </url>
+  <!-- projets:end -->
 </urlset>

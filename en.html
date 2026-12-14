@@ -9,7 +9,7 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-GXh3hfOLXszRZGye4EOQr9sLzD8dqd49LYhPsUhC8ro=' https://gc.zgo.at/count.v4.js; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://bordzz.goatcounter.com; media-src 'self'; font-src 'self'; connect-src 'self' https://bordzz.goatcounter.com https://ganvxtfuahzgnhnnxzxe.supabase.co; frame-src https://www.youtube-nocookie.com https://player.vimeo.com; worker-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; manifest-src 'self'; upgrade-insecure-requests">
   <meta name="referrer" content="strict-origin-when-cross-origin">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>BORDZZ — Video production collective · Aftermovies, music videos, festivals, concerts, sport</title>
+  <title>BORDZZ — Aftermovies and music videos, Bordeaux, France</title>
   <meta name="description" content="BORDZZ, non-profit video production collective: aftermovies, music videos, festival, concert and sport coverage, in France and across French-speaking countries. Free quote.">
   <meta name="theme-color" content="#121212">
 
@@ -43,7 +43,7 @@
         "name": "BORDZZ",
         "alternateName": ["BORDZZ Production", "Bordzz"],
         "url": "https://bordzz.fr/",
-        "logo": "https://bordzz.fr/assets/logo/bordzz-mail.png",
+        "logo": { "@type": "ImageObject", "url": "https://bordzz.fr/assets/logo/bordzz-square.png", "width": 512, "height": 512 },
         "image": "https://bordzz.fr/assets/img/og.jpg",
         "slogan": "Everything's an excuse for a Bordzz.",
         "description": "French non-profit video production association (loi 1901) founded in 2026: aftermovies, music videos, festival, concert and sports event coverage, from pre-production to the final cut. Based in France, filming across all French-speaking countries.",
@@ -78,6 +78,72 @@
         "name": "BORDZZ",
         "inLanguage": "en",
         "publisher": { "@id": "https://bordzz.fr/#org" }
+      },
+      {
+        "@type": "FAQPage",
+        "@id": "https://bordzz.fr/#faq",
+        "isPartOf": {
+          "@id": "https://bordzz.fr/#site"
+        },
+        "inLanguage": "en",
+        "mainEntity": [
+          {
+            "@type": "Question",
+            "name": "How much does a video with BORDZZ cost?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Every project gets its own quote, free of charge. The price depends on the length of the shoot, the number of camera operators, the editing and the formats to deliver. Send us the date, the place and what you have in mind: we reply within 48 hours."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Where do you film?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Anywhere in the French-speaking world: France, Belgium, Switzerland, Luxembourg, Quebec. The association is based in France, with its registered office in Bordeaux, and has already filmed in Liège and in Nice. Travel costs are listed in the quote."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "What kinds of videos do you make?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Festival and party aftermovies, music videos, concert films, sports videos and short formats for social media, like the six videos shot for the Allianz Riviera at The Weeknd's concert."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Do you also handle the editing?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Yes, we handle everything from A to Z: preparation, shooting, editing, colour grading, sound and online delivery, with a long cut, a short cut or social media formats depending on what you need."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Why a non-profit rather than a production company?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "It's how we work: a shared project, driven by the urge to film rather than by the numbers. BORDZZ is a registered French loi 1901 association (RNA W332037969, SIRET 13283548900015): it issues quotes and invoices like any other provider."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "How far in advance should we contact you?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "The earlier the better, especially for summer festivals. But write to us even for a close date: if the team is free, we'll be there."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Who is BORDZZ?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Four co-founders: Maël, photographer, Mathys, camera operator, Alex and Alan, camera operators and editors."
+            }
+          }
+        ]
       }
     ]
   }
@@ -90,7 +156,7 @@
   <link rel="icon" href="assets/logo/favicon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <link rel="stylesheet" href="assets/fonts/martian-mono.css">
-  <link rel="stylesheet" href="css/style.css?v=2026-12-14">
+  <link rel="stylesheet" href="css/style.css?v=2026-12-14b">
 
   <script>
     // Intro (compte à rebours) : une seule fois par session, jamais si l'utilisateur limite les animations,
@@ -295,7 +361,7 @@
               <div class="fact"><dt>Area</dt><dd>All French-speaking countries: France, Belgium, Switzerland, Luxembourg, Quebec</dd></div>
               <div class="fact"><dt>Specialties</dt><dd>Aftermovies, music videos, festival, concert and sports event coverage</dd></div>
               <div class="fact"><dt>End to end</dt><dd>Pre-production, shooting, editing, color grading, sound, online delivery</dd></div>
-              <div class="fact"><dt>Clients</dt><dd>Les Ardentes (Liège), Pagaille Festival, The Weeknd at the Allianz Riviera (Nice), So La Lune, 63KLUF</dd></div>
+              <div class="fact"><dt>Selected work</dt><dd><a href="projets/les-ardentes/">Les Ardentes</a> (Liège), <a href="projets/pagaille/">Pagaille Festival</a>, <a href="projets/the-weeknd/">The Weeknd at the Allianz Riviera</a> (Nice), <a href="projets/so-la-lune/">So La Lune</a>, <a href="projets/63kluf/">63KLUF</a></dd></div>
               <div class="fact"><dt>Quote</dt><dd>Free, reply within 48 hours: <a href="mailto:contact@bordzz.fr">contact@bordzz.fr</a></dd></div>
             </dl>
           </section>
@@ -406,7 +472,7 @@
             <span class="project__cat">Aftermovie</span>
             <span class="project__year">2026</span>
           </a>
-          <p class="project__about" hidden>Shot for a media outlet: the Les Ardentes festival aftermovie, in Liège.</p>
+          <p class="project__about" hidden>Aftermovie of Les Ardentes festival in Liège, Belgium, one of Europe's major hip-hop events. Shot for a media outlet.</p>
         </li>
         <li class="project" data-category="aftermovie" data-reveal>
           <a class="project__link" href="assets/video/projects/pagaille/aftermovie.mp4" data-cursor="Play">
@@ -420,7 +486,7 @@
             <li><a href="assets/video/projects/pagaille/aftermovie.mp4" data-poster="assets/img/projects/pagaille/aftermovie.jpg">Aftermovie</a></li>
             <li><a href="assets/video/projects/pagaille/version-courte.mp4" data-poster="assets/img/projects/pagaille/version-courte.jpg">Version courte</a></li>
           </ol>
-          <p class="project__about" hidden>For Pagaille Festival, the official aftermovie, and for a media outlet.</p>
+          <p class="project__about" hidden>Pagaille Festival: the festival's official aftermovie and its short cut, shot for the festival and for a media outlet.</p>
         </li>
         <li class="project" data-category="concert" data-reveal>
           <a class="project__link" href="assets/video/projects/so-la-lune.mp4" data-cursor="Play">
@@ -430,7 +496,7 @@
             <span class="project__cat">Concert</span>
             <span class="project__year">2026</span>
           </a>
-          <p class="project__about" hidden>A BORDZZ project: So La Lune live, filmed by the collective.</p>
+          <p class="project__about" hidden>Concert film of rapper So La Lune: a BORDZZ project, filmed by the collective.</p>
         </li>
         <li class="project" data-category="concert" data-reveal>
           <a class="project__link" href="assets/video/projects/the-weeknd/aftermovie.mp4" data-cursor="Play">
@@ -449,7 +515,7 @@
             <li><a href="assets/video/projects/the-weeknd/abel-flamme.mp4" data-poster="assets/img/projects/the-weeknd/abel-flamme.jpg">Abel // Flamme</a></li>
             <li><a href="assets/video/projects/the-weeknd/carti-calin.mp4" data-poster="assets/img/projects/the-weeknd/carti-calin.jpg">Carti câlin</a></li>
           </ol>
-          <p class="project__about" hidden>For the Allianz Riviera stadium's social media: The Weeknd concert aftermovie and six short videos.</p>
+          <p class="project__about" hidden>The Weeknd live at the Allianz Riviera stadium in Nice: for the stadium's social media, the concert aftermovie and six short videos.</p>
         </li>
         <li class="project" data-category="concert" data-reveal>
           <a class="project__link" href="assets/video/projects/63kluf/63kluf.mp4" data-cursor="Play">
@@ -459,7 +525,7 @@
             <span class="project__cat">Concert</span>
             <span class="project__year">2026</span>
           </a>
-          <p class="project__about" hidden>A BORDZZ project: 63KLUF live, filmed by the collective.</p>
+          <p class="project__about" hidden>Concert film of 63KLUF: a BORDZZ project, filmed by the collective.</p>
         </li>
         <!-- portfolio:end -->
       </ul>
@@ -555,6 +621,39 @@
           </article>
         </div>
       </div>
+      <section class="faq" data-reveal aria-labelledby="faq-title">
+        <h3 class="faq__title" id="faq-title">Frequently asked questions</h3>
+        <div class="faq__list">
+          <details class="faq__item">
+            <summary>How much does a video with BORDZZ cost?</summary>
+            <p>Every project gets its own quote, free of charge. The price depends on the length of the shoot, the number of camera operators, the editing and the formats to deliver. Send us the date, the place and what you have in mind: we reply within 48 hours.</p>
+          </details>
+          <details class="faq__item">
+            <summary>Where do you film?</summary>
+            <p>Anywhere in the French-speaking world: France, Belgium, Switzerland, Luxembourg, Quebec. The association is based in France, with its registered office in Bordeaux, and has already filmed in Liège and in Nice. Travel costs are listed in the quote.</p>
+          </details>
+          <details class="faq__item">
+            <summary>What kinds of videos do you make?</summary>
+            <p>Festival and party aftermovies, music videos, concert films, sports videos and short formats for social media, like the six videos shot for the Allianz Riviera at The Weeknd's concert.</p>
+          </details>
+          <details class="faq__item">
+            <summary>Do you also handle the editing?</summary>
+            <p>Yes, we handle everything from A to Z: preparation, shooting, editing, colour grading, sound and online delivery, with a long cut, a short cut or social media formats depending on what you need.</p>
+          </details>
+          <details class="faq__item">
+            <summary>Why a non-profit rather than a production company?</summary>
+            <p>It's how we work: a shared project, driven by the urge to film rather than by the numbers. BORDZZ is a registered French loi 1901 association (RNA W332037969, SIRET 13283548900015): it issues quotes and invoices like any other provider.</p>
+          </details>
+          <details class="faq__item">
+            <summary>How far in advance should we contact you?</summary>
+            <p>The earlier the better, especially for summer festivals. But write to us even for a close date: if the team is free, we'll be there.</p>
+          </details>
+          <details class="faq__item">
+            <summary>Who is BORDZZ?</summary>
+            <p>Four co-founders: Maël, photographer, Mathys, camera operator, Alex and Alan, camera operators and editors.</p>
+          </details>
+        </div>
+      </section>
     </section>
   </main>
 

@@ -15,8 +15,8 @@
           "poster": null
         }
       ],
-      "about": "Tourné pour un média : l'aftermovie du festival Les Ardentes, à Liège.",
-      "about_en": "Shot for a media outlet: the Les Ardentes festival aftermovie, in Liège."
+      "about": "Aftermovie du festival Les Ardentes, à Liège (Belgique), l'un des grands rendez-vous hip-hop d'Europe. Tourné pour un média.",
+      "about_en": "Aftermovie of Les Ardentes festival in Liège, Belgium, one of Europe's major hip-hop events. Shot for a media outlet."
     },
     {
       "id": "pagaille",
@@ -37,8 +37,8 @@
           "poster": "assets/img/projects/pagaille/version-courte.jpg"
         }
       ],
-      "about": "Pour le Pagaille Festival, l'aftermovie officiel, et pour un média.",
-      "about_en": "For Pagaille Festival, the official aftermovie, and for a media outlet."
+      "about": "Pagaille Festival : l'aftermovie officiel du festival et sa version courte, tournés pour le festival et pour un média.",
+      "about_en": "Pagaille Festival: the festival's official aftermovie and its short cut, shot for the festival and for a media outlet."
     },
     {
       "id": "so-la-lune",
@@ -54,8 +54,8 @@
           "poster": null
         }
       ],
-      "about": "Un projet de l'association : le concert de So La Lune, filmé par BORDZZ.",
-      "about_en": "A BORDZZ project: So La Lune live, filmed by the collective."
+      "about": "Captation du concert du rappeur So La Lune : un projet de l'association, filmé par BORDZZ.",
+      "about_en": "Concert film of rapper So La Lune: a BORDZZ project, filmed by the collective."
     },
     {
       "id": "the-weeknd",
@@ -101,8 +101,8 @@
           "poster": "assets/img/projects/the-weeknd/carti-calin.jpg"
         }
       ],
-      "about": "Pour les réseaux sociaux du stade Allianz Riviera : l'aftermovie du concert de The Weeknd et six vidéos courtes.",
-      "about_en": "For the Allianz Riviera stadium's social media: The Weeknd concert aftermovie and six short videos."
+      "about": "Concert de The Weeknd à l'Allianz Riviera, à Nice : pour les réseaux sociaux du stade, l'aftermovie du concert et six vidéos courtes.",
+      "about_en": "The Weeknd live at the Allianz Riviera stadium in Nice: for the stadium's social media, the concert aftermovie and six short videos."
     },
     {
       "id": "63kluf",
@@ -118,8 +118,8 @@
           "poster": null
         }
       ],
-      "about": "Un projet de l'association : le concert de 63KLUF, filmé par BORDZZ.",
-      "about_en": "A BORDZZ project: 63KLUF live, filmed by the collective."
+      "about": "Captation du concert de 63KLUF : un projet de l'association, filmé par BORDZZ.",
+      "about_en": "Concert film of 63KLUF: a BORDZZ project, filmed by the collective."
     }
   ]
 }
