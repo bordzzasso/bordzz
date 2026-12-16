@@ -7,8 +7,10 @@
      video-<nom>-vu-25/50/75  part réellement regardée (sauter en avant ne compte pas)
      video-<nom>-vu-fin     regardée jusqu'au bout (95 % ou plus)
      partage-<nom>          « Lien à ce moment » copié
+     photos-<nom>           visionneuse des photos d'un projet ouverte
      contact-mail / contact-copie / contact-instagram   clics vers l'association
      contact-formulaire                               demande de devis envoyée par le formulaire
+     contact-bouton-devis                             clic sur le bouton « Demander un devis » flottant
    Pour ne pas compter vos propres visites : ouvrez une fois bordzz.fr/#toggle-goatcounter
    sur chacun de vos appareils (même lien pour réactiver).
    ========================================================================== */
@@ -44,8 +46,9 @@
       path = `video-${slug(d.title)}-vu-${d.step}`;
       title = d.step === 'fin' ? `Vidéo vue jusqu'au bout : ${d.title}` : `Vidéo vue à ${d.step} % : ${d.title}`;
     } else if (d.name === 'share') { path = `partage-${slug(d.title)}`; title = `Lien à un moment copié : ${d.title}`; }
+    else if (d.name === 'photo') { path = `photos-${slug(d.title)}`; title = `Photos ouvertes : ${d.title}`; }
     else if (d.name === 'contact') {
-      const what = { mail: 'clic sur l\'adresse mail', copie: 'adresse mail copiée', instagram: 'clic vers Instagram', formulaire: 'demande de devis envoyée' }[d.what];
+      const what = { mail: 'clic sur l\'adresse mail', copie: 'adresse mail copiée', instagram: 'clic vers Instagram', formulaire: 'demande de devis envoyée', 'bouton-devis': 'clic sur le bouton « Demander un devis »' }[d.what];
       if (!what) return;
       path = `contact-${d.what}`;
       title = `Contact : ${what}`;

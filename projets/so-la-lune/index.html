@@ -111,7 +111,7 @@
   <link rel="icon" href="/assets/logo/favicon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="/apple-touch-icon.png">
   <link rel="stylesheet" href="/assets/fonts/martian-mono.css">
-  <link rel="stylesheet" href="/css/style.css?v=2026-12-15b">
+  <link rel="stylesheet" href="/css/style.css?v=2026-12-16">
 
   <script>
     // Intro (compte à rebours) : une seule fois par session, jamais si l'utilisateur limite les animations,
@@ -122,8 +122,8 @@
     if (/^#p=/.test(location.hash)) document.documentElement.classList.add('intro-seen');
   </script>
   <script src="/js/config.js?v=2026-12-03" defer></script>
-  <script src="/js/main.js?v=2026-12-15" defer></script>
-  <script src="/js/stats.js?v=2026-12-03" defer></script>
+  <script src="/js/main.js?v=2026-12-16" defer></script>
+  <script src="/js/stats.js?v=2026-12-16" defer></script>
 </head>
 <body class="pj-page">
   <a class="skip" href="#main">Aller au contenu</a>
@@ -216,6 +216,7 @@
             <button class="hero__toggle" type="button" data-video-toggle>
               <span aria-hidden="true" data-toggle-icon>❚❚</span> <span data-toggle-label>Pause</span>
             </button>
+
           </div>
         </div>
       </div>
@@ -230,7 +231,7 @@
       </div>
     </div>
 
-    <!-- ============ 01 — VIDÉOS ============ -->
+    <!-- ============ VIDÉOS ============ -->
     <div class="anchor" id="videos" aria-hidden="true"></div>
     <section class="sec pj-videos stack" data-tone="dark" aria-labelledby="videos-title">
       <header class="sec__head" data-reveal>
@@ -389,6 +390,8 @@
       <a href="#top">Haut de page ↑</a>
     </div>
   </footer>
+
+  <a class="fab" href="/#contact" data-fab data-cursor="Devis"><span class="btn__dot" aria-hidden="true"></span><span>Demander un devis</span><span class="fab__arrow" aria-hidden="true">→</span></a>
 
   <dialog class="player" aria-labelledby="player-title">
     <div class="player__bar">

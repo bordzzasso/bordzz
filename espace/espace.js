@@ -106,6 +106,9 @@
     return m || 'Une erreur est survenue.';
   }
 
+  // Photos des versions (projets clients) : stockage privé Supabase, un dossier par projet
+  const PHOTO_BUCKET = 'review-photos';
+
   /* Vidéo d'une version : identifiant Bunny → flux HLS ; sinon une adresse */
   // Un lien Bunny (page du lecteur, intégration, fichier du CDN) contient l'identifiant de la vidéo : on le garde seul
   const GUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
@@ -196,15 +199,15 @@
           roundsAllowed: D.roundsAllowed,
           approved: D.approved,
           delivery: D.approved ? D.delivery || null : null,
-          versions: D.versions.map((v) => ({ n: v.n, note: v.note, at: v.at, ...resolveVideo(v.video) })),
+          versions: D.versions.map((v) => ({ n: v.n, note: v.note, at: v.at, ...resolveVideo(v.video), hasVideo: !!v.video, photos: (v.photos || []).map((ph) => ({ ...ph })) })),
           rounds: D.rounds.slice(),
           comments: JSON.parse(JSON.stringify(D.comments.filter((c) => role === 'client' || c.state === 'sent'))),
           members: [{ ...PEOPLE.client }],
         };
       },
-      async addComment({ v, t, text, ink }) {
+      async addComment({ v, t, text, ink, photo = null }) {
         if (role === 'client' && (!canClient() || v !== latestN())) throw new Error('Commentaires fermés sur cette version.');
-        D.comments.push({ id: uid(), v, t, text, role, who: PEOPLE[role].name, email: PEOPLE[role].email,
+        D.comments.push({ id: uid(), v, t, photo, text, role, who: PEOPLE[role].name, email: PEOPLE[role].email,
           state: role === 'team' ? 'sent' : 'draft', round: null, resolved: false, ink: ink && ink.length ? ink : null, at: now(), replies: [] });
         save();
       },
@@ -249,14 +252,21 @@
         if (c) c.resolved = val;
         save();
       },
-      async newVersion(video, note) {
+      async newVersion(video, note, photos = []) {
         const l = D.versions[D.versions.length - 1];
-        D.versions.push({ n: l.n + 1, video: video || l.video, note: note || `Corrections du ${nth(Math.max(1, used()))} tour`, at: now() });
+        // '' = la vidéo simulée de la démo ; null = version sans vidéo (photos seules)
+        D.versions.push({ n: l.n + 1, video: video === '' ? l.video || SRC : video || (photos.length ? null : l.video), photos, note: note || `Corrections du ${nth(Math.max(1, used()))} tour`, at: now() });
         D.approved = null;
         D.delivery = null;
         save();
       },
       async setContract(n) { D.roundsAllowed = n; save(); },
+      // Démo : les photos restent dans ce navigateur, en petit (rien ne part)
+      async uploadPhoto(file) {
+        const r = await pfPhoto(file, 1400, 0.72);
+        return { src: r.canvas.toDataURL('image/jpeg', 0.72), w: r.w, h: r.h, name: file.name };
+      },
+      async removePhotos() {},
       async cancelRound(n) {
         D.comments = D.comments.filter((c) => !(c.role === 'client' && c.round === n));
         D.rounds = D.rounds.filter((r) => r.n !== n);
@@ -285,9 +295,11 @@
       async load() {
         const [p, vers, rnds, cmts, reps, mems] = await Promise.all([
           sb.from('projects').select('id,title,client_name,rounds_allowed,approved_version,approved_at,approved_by_email,approved_by_name,delivery_url,delivered_at').eq('id', pid).maybeSingle(),
-          sb.from('versions').select('n,note,video,created_at').eq('project_id', pid).order('n'),
+          sb.from('versions').select('n,note,video,photos,created_at').eq('project_id', pid).order('n')
+            .then((r) => (r.error && /photos/.test(r.error.message || '') ? sb.from('versions').select('n,note,video,created_at').eq('project_id', pid).order('n') : r)),
           sb.from('rounds').select('n,version_n,sent_at,sent_by_email,sent_by_name').eq('project_id', pid).is('cancelled_at', null).order('n'),
-          sb.from('comments').select('id,version_n,t,body,ink,role,state,round_n,resolved,author_email,author_name,created_at').eq('project_id', pid),
+          sb.from('comments').select('id,version_n,t,photo,body,ink,role,state,round_n,resolved,author_email,author_name,created_at').eq('project_id', pid)
+            .then((r) => (r.error && /photo/.test(r.error.message || '') ? sb.from('comments').select('id,version_n,t,body,ink,role,state,round_n,resolved,author_email,author_name,created_at').eq('project_id', pid) : r)),
           sb.from('replies').select('id,comment_id,body,role,author_name,created_at').eq('project_id', pid).order('created_at'),
           sb.from('project_members').select('email,name').eq('project_id', pid).order('email'),
         ]);
@@ -305,16 +317,26 @@
           const mine = members.find((m) => m.email === me.email);
           if (mine && mine.name) me.name = mine.name;
         }
+        // Photos des versions : liens signés (le stockage est privé), valables 6 heures
+        const vrows = must(vers);
+        const paths = vrows.flatMap((v) => (Array.isArray(v.photos) ? v.photos.map((ph) => ph.path) : []));
+        const signed = new Map();
+        if (paths.length) {
+          const r = await sb.storage.from(PHOTO_BUCKET).createSignedUrls(paths, 6 * 3600);
+          if (r.error) throw new Error(fr(r.error));
+          (r.data || []).forEach((x) => { if (x.signedUrl) signed.set(x.path, x.signedUrl); });
+        }
         return {
           title: proj.title,
           client: proj.client_name,
           roundsAllowed: proj.rounds_allowed,
           approved: proj.approved_version ? { v: proj.approved_version, at: proj.approved_at, by: { name: proj.approved_by_name, email: proj.approved_by_email } } : null,
           delivery: proj.delivery_url ? { url: proj.delivery_url, at: proj.delivered_at } : null,
-          versions: must(vers).map((v) => ({ n: v.n, note: v.note, at: v.created_at, ...resolveVideo(v.video) })),
+          versions: vrows.map((v) => ({ n: v.n, note: v.note, at: v.created_at, ...resolveVideo(v.video), hasVideo: !!v.video,
+            photos: (Array.isArray(v.photos) ? v.photos : []).map((ph) => ({ src: signed.get(ph.path) || '', w: ph.w, h: ph.h, name: ph.name || '', path: ph.path })) })),
           rounds: must(rnds).map((r) => ({ n: r.n, v: r.version_n, at: r.sent_at, by: { name: r.sent_by_name, email: r.sent_by_email } })),
           comments: must(cmts).map((c) => ({
-            id: c.id, v: c.version_n, t: Number(c.t), text: c.body, ink: c.ink, role: c.role, state: c.state, round: c.round_n,
+            id: c.id, v: c.version_n, t: Number(c.t), photo: c.photo ?? null, text: c.body, ink: c.ink, role: c.role, state: c.state, round: c.round_n,
             resolved: c.resolved, who: c.author_name, email: c.author_email, at: c.created_at,
             replies: replies.filter((r) => r.comment_id === c.id).map((r) => ({ who: r.author_name, role: r.role, text: r.body, at: r.created_at })),
           })),
@@ -322,10 +344,11 @@
           quote,
         };
       },
-      async addComment({ v, t, text, ink }) {
+      async addComment({ v, t, text, ink, photo = null }) {
         must(await sb.from('comments').insert({
           project_id: pid, version_n: v, t, body: text, ink: ink && ink.length ? ink : null,
           role: me.role, state: me.role === 'team' ? 'sent' : 'draft',
+          ...(photo != null ? { photo } : {}),
         }));
       },
       async editComment(id, text) { must(await sb.from('comments').update({ body: text }).eq('id', id)); },
@@ -334,14 +357,39 @@
       async approve(code, v) { return must(await sb.rpc('approve_version', { p: pid, p_code: code, p_version: v })); },
       async reply(id, text) { must(await sb.from('replies').insert({ comment_id: id, body: text })); },
       async setResolved(id, val) { must(await sb.from('comments').update({ resolved: val }).eq('id', id)); },
-      async newVersion(video, note) { must(await sb.rpc('add_version', { p: pid, p_video: video, p_note: note })); },
+      async newVersion(video, note, photos = []) {
+        if (!photos.length) { must(await sb.rpc('add_version', { p: pid, p_video: video, p_note: note })); return; }
+        must(await sb.rpc('add_version_media', { p: pid, p_video: video || null, p_photos: photos.map(({ path, w, h, name }) => ({ path, w, h, name })), p_note: note }));
+      },
+      // Une photo de version : réduite à 2560 px, puis déposée dans le stockage privé du projet
+      async uploadPhoto(file) {
+        const r = await pfPhoto(file, 2560, 0.88);
+        const path = `${pid}/${crypto.randomUUID()}.jpg`;
+        const up = await sb.storage.from(PHOTO_BUCKET).upload(path, r.blob, { contentType: 'image/jpeg', upsert: false });
+        if (up.error) {
+          const m = up.error.message || '';
+          if (/bucket not found/i.test(m)) throw new Error('Le stockage des photos n\'existe pas encore : relancez supabase/schema.sql dans Supabase.');
+          throw new Error(fr(up.error));
+        }
+        return { path, w: r.w, h: r.h, name: file.name.slice(0, 200), src: r.thumb };
+      },
+      async removePhotos(paths) { if (paths.length) await sb.storage.from(PHOTO_BUCKET).remove(paths); },
+      // Ménage : les photos du projet (avant de le supprimer)
+      async removeAllPhotos() {
+        const r = await sb.storage.from(PHOTO_BUCKET).list(pid, { limit: 1000 });
+        const names = (r.data || []).map((f) => `${pid}/${f.name}`);
+        for (let i = 0; i < names.length; i += 100) await sb.storage.from(PHOTO_BUCKET).remove(names.slice(i, i + 100));
+      },
       async setContract(n) { must(await sb.from('projects').update({ rounds_allowed: n }).eq('id', pid)); },
       async cancelRound(n) { must(await sb.rpc('cancel_round', { p: pid, p_n: n })); },
       async cancelApproval() { must(await sb.rpc('cancel_approval', { p: pid })); },
       async addMember(email, name) { must(await sb.from('project_members').insert({ project_id: pid, email: email.toLowerCase(), name })); },
       async removeMember(email) { must(await sb.from('project_members').delete().eq('project_id', pid).eq('email', email)); },
       async setCode(code) { must(await sb.rpc('set_project_code', { p: pid, p_code: code })); },
-      async deleteProject() { must(await sb.from('projects').delete().eq('id', pid)); },
+      async deleteProject() {
+        try { await this.removeAllPhotos(); } catch (e) { /* les photos restent : rien de grave */ }
+        must(await sb.from('projects').delete().eq('id', pid));
+      },
       async mailLog() { return must(await sb.rpc('mail_log_recent', { p: pid })) || []; },
       async resendMail(id) { return must(await sb.rpc('resend_mail', { p_id: id })); },
       async setDelivery(url) { must(await sb.rpc('set_delivery', { p: pid, p_url: url })); },
@@ -388,9 +436,18 @@
     const locked = $('[data-locked]');
     const list = $('[data-comments]');
     const confirmDlg = $('[data-confirm]');
+    const photoEl = $('[data-photo]');
+    const mediaBox = $('[data-media]');
+    const mediaList = $('[data-media-list]');
+    const photoPrev = $('[data-photo-prev]');
+    const photoNext = $('[data-photo-next]');
+    const barEl = $('.review .bar');
+    const composeAt = $('.compose__at');
 
     let S = { title: '', client: '', roundsAllowed: 0, approved: null, versions: [], rounds: [], comments: [], members: [] };
     let curV = 0;
+    let curPhoto = null; // null = la vidéo ; sinon le numéro de la photo affichée (0 = la première)
+    let mediaV = -1; // la version pour laquelle curPhoto a été choisi
     let filter = 'all';
     let activeId = null;
     let editingId = null;
@@ -410,7 +467,12 @@
     const roundsUsed = () => S.rounds.length;
     const roundOn = (n) => S.rounds.find((r) => r.v === n);
     const drafts = () => S.comments.filter((c) => c.v === latestN() && c.state === 'draft');
-    const ofVersion = (n) => S.comments.filter((c) => c.v === n).sort((a, b) => a.t - b.t || String(a.at).localeCompare(String(b.at)));
+    // Les commentaires de la vidéo d'abord (par temps), puis ceux des photos (par photo)
+    const ofVersion = (n) => S.comments.filter((c) => c.v === n).sort((a, b) => (a.photo ?? -1) - (b.photo ?? -1) || a.t - b.t || String(a.at).localeCompare(String(b.at)));
+    const onVideo = (n) => ofVersion(n).filter((c) => c.photo == null);
+    const photosOf = (n) => { const v = version(n); return v && v.photos ? v.photos : []; };
+    const isPhotoOnly = (n) => { const v = version(n); return !!v && !v.hasVideo && photosOf(n).length > 0; };
+    const where = (c) => (c.photo != null ? `Photo ${c.photo + 1}` : toTC(c.t));
 
     function clientState() {
       if (!latest()) return 'none';
@@ -470,8 +532,9 @@
     function contentRect() {
       const W = stage.clientWidth;
       const H = stage.clientHeight;
-      const vw = video.videoWidth || 16;
-      const vh = video.videoHeight || 9;
+      const ph = curPhoto != null ? photosOf(curV)[curPhoto] : null;
+      const vw = ph ? photoEl.naturalWidth || ph.w || 16 : video.videoWidth || 16;
+      const vh = ph ? photoEl.naturalHeight || ph.h || 9 : video.videoHeight || 9;
       const s = Math.min(W / vw, H / vh);
       const w = vw * s;
       const h = vh * s;
@@ -698,6 +761,7 @@
 
     let lastActive = null;
     function tick() {
+      if (curPhoto != null) { markActive(); return; }
       const t = video.currentTime || 0;
       const d = video.duration || 0;
       const p = d ? (t / d) * 100 : 0;
@@ -709,7 +773,7 @@
       timeline.setAttribute('aria-valuenow', String(Math.floor(t)));
       timeline.setAttribute('aria-valuetext', toTC(t));
       let near = null;
-      ofVersion(curV).forEach((c) => {
+      onVideo(curV).forEach((c) => {
         if (Math.abs(c.t - t) < 0.6 && (!near || Math.abs(c.t - t) < Math.abs(near.t - t))) near = c;
       });
       const id = near ? near.id : activeId;
@@ -718,14 +782,136 @@
         $$('.cmt', list).forEach((e) => e.classList.toggle('is-active', e.dataset.id === id));
         $$('.mark', marks).forEach((e) => e.classList.toggle('is-active', e.dataset.id === id));
       }
+      if (shownInk && activeId && S.comments.some((c) => c.id === activeId && c.photo != null)) { shownInk = null; drawInk(); }
       if (shownInk && activeId) {
         const a = S.comments.find((c) => c.id === activeId);
         if (!a || Math.abs(a.t - t) > 1 / FPS + 0.01) { shownInk = null; drawInk(); }
       }
     }
 
+    // Photo : les commentaires de la photo affichée sont en surbrillance
+    function markActive() {
+      const key = `p${curPhoto}:${activeId}`;
+      if (key === lastActive) return;
+      lastActive = key;
+      $$('.cmt', list).forEach((e) => {
+        const c = S.comments.find((x) => x.id === e.dataset.id);
+        e.classList.toggle('is-active', !!c && (c.id === activeId || c.photo === curPhoto));
+      });
+    }
+    // Afficher la vidéo (k = null) ou la photo k de la version en cours
+    function setPhoto(k, { keepInk = false } = {}) {
+      const ph = photosOf(curV);
+      if (k != null) k = Math.max(0, Math.min(ph.length - 1, k));
+      if (k != null && !ph.length) k = null;
+      const changed = k !== curPhoto;
+      curPhoto = k;
+      mediaV = curV;
+      const on = k != null;
+      stage.classList.toggle('is-photo', on);
+      photoEl.hidden = !on;
+      barEl.hidden = on;
+      photoPrev.hidden = !on || ph.length < 2;
+      photoNext.hidden = !on || ph.length < 2;
+      const keys = $('.compose__keys');
+      if (keys) {
+        if (!keys.dataset.video) keys.dataset.video = keys.textContent;
+        keys.textContent = on ? 'Entrée ajoute · Maj + Entrée va à la ligne · ← → photo précédente / suivante · C commenter' : keys.dataset.video;
+      }
+      if (on) {
+        video.pause();
+        stage.classList.add('is-started');
+        if (photoEl.getAttribute('src') !== ph[k].src) photoEl.src = ph[k].src;
+        photoEl.alt = `Photo ${k + 1}${ph[k].name ? ` · ${ph[k].name}` : ''}`;
+        composeAt.firstChild.textContent = 'Commentaire sur la ';
+        composeTc.textContent = `photo ${k + 1}`;
+      } else {
+        composeAt.firstChild.textContent = 'Commentaire à ';
+        composeTc.textContent = toTC(video.currentTime || 0);
+      }
+      if (changed) {
+        if (!keepInk) { shownInk = null; activeId = null; }
+        pendingInk = [];
+        drawClear.hidden = true;
+        if (inkMode) setInkMode(false);
+      }
+      $$('.media__item', mediaList).forEach((b) => b.setAttribute('aria-current', String(b.dataset.k === String(k))));
+      const cur = $('.media__item[aria-current="true"]', mediaList);
+      if (cur && changed) cur.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      lastActive = null;
+      drawInk();
+      tick();
+    }
+    photoEl.addEventListener('load', () => drawInk());
+    photoPrev.addEventListener('click', () => setPhoto((curPhoto + photosOf(curV).length - 1) % photosOf(curV).length));
+    photoNext.addEventListener('click', () => setPhoto((curPhoto + 1) % photosOf(curV).length));
+    // Glisser du doigt sur la photo : gauche / droite
+    let swipeX = null;
+    photoEl.addEventListener('pointerdown', (e) => { if (e.pointerType !== 'mouse' && !inkMode) swipeX = e.clientX; });
+    photoEl.addEventListener('pointerup', (e) => {
+      if (swipeX === null) return;
+      const dx = e.clientX - swipeX;
+      swipeX = null;
+      if (Math.abs(dx) > 50) (dx < 0 ? photoNext : photoPrev).click();
+    });
+
+    // La bande des médias : la vidéo (s'il y en a une) puis chaque photo, avec le nombre de commentaires
+    function renderMedia() {
+      const v = version(curV);
+      const ph = photosOf(curV);
+      if (mediaV !== curV) { curPhoto = null; if (isPhotoOnly(curV)) curPhoto = 0; }
+      mediaBox.hidden = !ph.length;
+      const count = (k) => ofVersion(curV).filter((c) => c.photo === k).length;
+      const items = [];
+      if (ph.length && v && v.hasVideo) {
+        const b = el('button', 'media__item media__item--video', '▶ Vidéo');
+        b.type = 'button';
+        b.dataset.k = 'null';
+        const n = count(null);
+        if (n) b.append(el('span', 'media__c', String(n)));
+        b.addEventListener('click', () => setPhoto(null));
+        items.push(el('li'));
+        items[items.length - 1].append(b);
+      }
+      ph.forEach((p, k) => {
+        const b = el('button', 'media__item');
+        b.type = 'button';
+        b.dataset.k = String(k);
+        b.setAttribute('aria-label', `Photo ${k + 1}${p.name ? ` · ${p.name}` : ''}`);
+        const im = el('img');
+        im.alt = '';
+        im.loading = 'lazy';
+        im.src = p.src;
+        b.append(im, el('span', 'media__n', String(k + 1).padStart(2, '0')));
+        const n = count(k);
+        if (n) b.append(el('span', 'media__c', String(n)));
+        b.addEventListener('click', () => setPhoto(k));
+        const li = el('li');
+        li.append(b);
+        items.push(li);
+      });
+      mediaList.replaceChildren(...items);
+      setPhoto(curPhoto, { keepInk: true });
+    }
+
     function goTo(c, scroll) {
       stage.classList.add('is-started');
+      activeId = c.id;
+      if (c.photo != null) {
+        setPhoto(c.photo, { keepInk: true });
+        activeId = c.id;
+        shownInk = c.ink || null;
+        if (inkMode) setInkMode(false);
+        drawInk();
+        lastActive = null;
+        tick();
+        if (scroll) {
+          const e = $(`.cmt[data-id="${c.id}"]`, list);
+          if (e) e.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+        }
+        return;
+      }
+      if (curPhoto != null) setPhoto(null, { keepInk: true });
       activeId = c.id;
       video.pause();
       seek(c.t);
@@ -774,7 +960,7 @@
 
     function renderMarks() {
       const d = video.duration || 0;
-      marks.replaceChildren(...(d ? ofVersion(curV) : []).map((c) => {
+      marks.replaceChildren(...(d ? onVideo(curV) : []).map((c) => {
         const b = document.createElement('button');
         b.type = 'button';
         b.className = `mark${c.state === 'draft' ? ' mark--draft' : ''}${c.role === 'team' ? ' mark--team' : ''}${c.resolved ? ' mark--done' : ''}`;
@@ -809,14 +995,15 @@
       const text = composeText.value.trim();
       if (!text || !canComment()) { composeText.focus(); return; }
       const ink = pendingInk;
-      const t = Math.round(video.currentTime * FPS) / FPS;
-      const ok = await act(() => api.addComment({ v: curV, t, text, ink }));
+      const photo = curPhoto;
+      const t = photo != null ? 0 : Math.round(video.currentTime * FPS) / FPS;
+      const ok = await act(() => api.addComment({ v: curV, t, text, ink, photo }));
       if (!ok) return;
       pendingInk = [];
       drawClear.hidden = true;
       setInkMode(false);
       composeText.value = '';
-      const added = ofVersion(curV).filter((c) => Math.abs(c.t - t) < 0.001).pop();
+      const added = ofVersion(curV).filter((c) => (c.photo ?? null) === photo && Math.abs(c.t - t) < 0.001).pop();
       if (added) activeId = added.id;
       shownInk = ink.length ? ink : null;
       drawInk();
@@ -830,6 +1017,17 @@
       const t = e.target;
       if (t.closest && t.closest('textarea, input, select, dialog')) return;
       const k = e.key.toLowerCase();
+      if (curPhoto != null) {
+        // Photo affichée : ← → pour changer de photo
+        if (k === 'arrowleft' && photosOf(curV).length > 1) photoPrev.click();
+        else if (k === 'arrowright' && photosOf(curV).length > 1) photoNext.click();
+        else if (k === 'f') toggleFull();
+        else if (k === 'c' && canComment()) composeText.focus();
+        else if (k === 'escape' && inkMode) setInkMode(false);
+        else return;
+        e.preventDefault();
+        return;
+      }
       if (k === 'k' || (k === ' ' && !t.closest('button'))) togglePlay();
       else if (k === 'j') seek(video.currentTime - (e.shiftKey ? 1 : 5));
       else if (k === 'l') seek(video.currentTime + (e.shiftKey ? 1 : 5));
@@ -946,6 +1144,23 @@
     const manual = $('[data-version-manual]');
     let picked = null;
     let upJob = null;
+    // Les photos choisies pour la nouvelle version
+    const vPhotoIn = $('[data-vphoto-file]');
+    const vPhotoDrop = $('[data-vphoto-drop]');
+    let vPhotos = [];
+    function pickPhotos(files) {
+      const add = [...files].filter((f) => /^image\//.test(f.type) || /\.(jpe?g|png|webp)$/i.test(f.name));
+      const seen = new Set(vPhotos.map((f) => `${f.name}|${f.size}`));
+      add.forEach((f) => { if (!seen.has(`${f.name}|${f.size}`) && vPhotos.length < 200) { seen.add(`${f.name}|${f.size}`); vPhotos.push(f); } });
+      const total = vPhotos.reduce((a, f) => a + f.size, 0);
+      vPhotoDrop.classList.toggle('has-file', vPhotos.length > 0);
+      $('[data-vphoto-label]').textContent = vPhotos.length ? `${plural(vPhotos.length, 'photo choisie', 'photos choisies')} · ${size(total)}` : '+ Des photos (avec ou sans vidéo) : glissez-les ici';
+      $('[data-vphoto-sub]').textContent = vPhotos.length ? 'Cliquez pour en ajouter d\'autres · elles seront réduites à 2560 px avant l\'envoi' : 'JPEG ou PNG en pleine taille : elles sont réduites à 2560 px avant l\'envoi. 200 au plus.';
+      vErr.textContent = '';
+    }
+    vPhotoIn.addEventListener('change', () => { pickPhotos(vPhotoIn.files || []); vPhotoIn.value = ''; });
+    ['dragenter', 'dragover'].forEach((ev) => vPhotoDrop.addEventListener(ev, () => vPhotoDrop.classList.add('is-over')));
+    ['dragleave', 'drop'].forEach((ev) => vPhotoDrop.addEventListener(ev, () => vPhotoDrop.classList.remove('is-over')));
     const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     const size = (b) => (b >= 1e9 ? `${(b / 1073741824).toFixed(1)} Go` : `${(b / 1048576).toFixed(b >= 1e8 ? 0 : 1)} Mo`).replace('.', ',');
     function pick(file) {
@@ -965,6 +1180,8 @@
       vOk.disabled = on;
       vOk.textContent = on ? 'Envoi en cours…' : 'Mettre en ligne';
       vFile.disabled = on;
+      vPhotoIn.disabled = on;
+      vPhotoDrop.classList.toggle('is-busy', on);
       vNote.disabled = on;
       manual.hidden = on;
       drop.classList.toggle('is-busy', on);
@@ -972,6 +1189,8 @@
     function resetDialog() {
       vFile.value = '';
       pick(null);
+      vPhotos = [];
+      pickPhotos([]);
       upBox.hidden = true;
       upGuid.hidden = true;
       upFill.style.width = '0';
@@ -985,21 +1204,39 @@
 
     async function abortJob(job) {
       job.aborted = true;
+      if (job.photos && job.photos.length && !api.demo) { try { await api.removePhotos(job.photos.map((x) => x.path)); } catch (e) { /* rien */ } }
       if (job.upload) { try { await job.upload.abort(true); } catch (e) { /* rien */ } }
       if (job.guid && !api.demo) { try { await api.bunnyCancel(job.guid); } catch (e) { /* rien */ } }
     }
-    async function uploadVersion(file, note) {
+    // file : la vidéo à envoyer chez Bunny (ou null) ; manual : un identifiant Bunny / une adresse collés (ou '')
+    async function uploadVersion(file, note, manual = '') {
       const n = latestN() + 1;
-      const job = { aborted: false, guid: null, upload: null };
+      const job = { aborted: false, guid: null, upload: null, photos: [] };
       upJob = job;
       setBusy(true);
       try {
+        // 1. Les photos (une par une : réduites ici, puis déposées dans le stockage privé du projet)
+        for (let k = 0; k < vPhotos.length; k += 1) {
+          if (job.aborted) return;
+          showUp(k / vPhotos.length, `Photo ${k + 1} sur ${vPhotos.length} : réduction et envoi…${api.demo ? ' (démo : rien ne part)' : ''}`);
+          job.photos.push(await api.uploadPhoto(vPhotos[k]));
+        }
+        if (job.aborted) return;
+        if (!file) {
+          showUp(1, 'Mise en ligne…');
+          await api.newVersion(manual || null, note, job.photos);
+          job.photos = [];
+          vDlg.close('ok');
+          toast(api.demo ? `V${n} en ligne (démo).` : `V${n} en ligne : le client est prévenu par mail.`, true);
+          await refresh(false);
+          return;
+        }
         if (api.demo) {
           // Démo : on simule l'envoi et la préparation (rien ne part)
           for (let i = 0; i <= 20 && !job.aborted; i += 1) { showUp(i / 20, `Envoi vers Bunny… ${i * 5} % (démo : rien ne part)`); await wait(70); }
           for (let i = 0; i <= 10 && !job.aborted; i += 1) { showUp(i / 10, `Bunny prépare la vidéo… ${i * 10} %`); await wait(90); }
           if (job.aborted) return;
-          await api.newVersion('', note);
+          await api.newVersion('', note, job.photos);
         } else {
           showUp(0, 'Préparation de l\'envoi…');
           const t = await api.bunnyStart(`${S.client} · ${S.title} · V${n}`);
@@ -1044,8 +1281,9 @@
             showUp(st.progress / 100, st.status <= 1 ? 'Bunny a reçu la vidéo et va la préparer…' : `Bunny prépare la vidéo… ${st.progress} %`);
           }
           showUp(1, 'Vidéo prête : mise en ligne…');
-          await api.newVersion(t.guid, note);
+          await api.newVersion(t.guid, note, job.photos);
         }
+        job.photos = [];
         vDlg.close('ok');
         toast(api.demo ? `V${n} en ligne (démo).` : `V${n} en ligne : le client est prévenu par mail.`, true);
         await refresh(false);
@@ -1053,6 +1291,8 @@
         if (!job.aborted) {
           vErr.textContent = fr(e);
           upState.textContent = 'Envoi interrompu.';
+          // Les photos déjà déposées ne servent à rien sans la version : on les efface
+          if (job.photos.length && !api.demo) { try { await api.removePhotos(job.photos.map((x) => x.path)); } catch (err) { /* rien */ } }
         }
       } finally {
         if (upJob === job) upJob = null;
@@ -1072,13 +1312,14 @@
       const note = vNote.value.trim();
       if (picked) { uploadVersion(picked, note); return; }
       const v = bunnyId(vVideo.value);
-      if (!v) { vErr.textContent = 'Choisissez la vidéo (ou collez un identifiant Bunny).'; return; }
-      if (resolveVideo(v).missing && !/^[0-9a-f-]{30,40}$/i.test(v)) { vErr.textContent = 'Ce n\'est ni un identifiant Bunny, ni une adresse de vidéo.'; return; }
+      if (!v && !vPhotos.length) { vErr.textContent = 'Choisissez la vidéo, des photos, ou les deux (ou collez un identifiant Bunny).'; return; }
+      if (v && resolveVideo(v).missing && !/^[0-9a-f-]{30,40}$/i.test(v)) { vErr.textContent = 'Ce n\'est ni un identifiant Bunny, ni une adresse de vidéo.'; return; }
+      if (vPhotos.length) { uploadVersion(null, note, v); return; }
       const ok = await act(() => api.newVersion(v, note), 'Nouvelle version en ligne.');
       if (ok) { vDlg.close('ok'); await refresh(false); }
     });
     // Annuler (ou Échap) pendant un envoi : on demande avant de tout arrêter
-    const confirmAbort = () => window.confirm('Interrompre l\'envoi ? La vidéo commencée sera supprimée de Bunny.');
+    const confirmAbort = () => window.confirm('Interrompre l\'envoi ? Ce qui est déjà parti (vidéo chez Bunny, photos) sera supprimé.');
     $('[data-version-cancel]').addEventListener('click', async (e) => {
       if (!upJob) return;
       e.preventDefault();
@@ -1197,6 +1438,7 @@
       activeId = null;
       shownInk = null;
       pendingInk = [];
+      mediaV = -1;
       await loadVersion();
       render();
     });
@@ -1446,7 +1688,9 @@
       const note = $('[data-send-note]');
       if (s === 'open') note.textContent = k
         ? 'Vos commentaires restent en brouillon, modifiables, tant que vous ne les envoyez pas. Un tour = un envoi.'
-        : 'Mettez la vidéo en pause là où vous voulez un changement et écrivez-le. Rien ne part avant que vous cliquiez sur « Envoyer ».';
+        : isPhotoOnly(curV)
+          ? 'Choisissez une photo, puis écrivez ce qu\'il faut changer (vous pouvez dessiner dessus). Rien ne part avant que vous cliquiez sur « Envoyer ».'
+          : `Mettez la vidéo en pause là où vous voulez un changement et écrivez-le${photosOf(curV).length ? ' ; pour une photo, choisissez-la sous le lecteur' : ''}. Rien ne part avant que vous cliquiez sur « Envoyer ».`;
       else if (s === 'waiting') note.textContent = 'Vos retours sont partis : la nouvelle version apparaîtra ici.';
       else if (s === 'approved') note.textContent = S.delivery
         ? 'Vos fichiers finaux sont prêts : le bouton de téléchargement est sous la vidéo.'
@@ -1460,9 +1704,9 @@
       const li = el('li', `cmt cmt--${c.state}${c.role === 'team' ? ' cmt--team' : ''}${c.resolved ? ' is-done' : ''}`);
       li.dataset.id = c.id;
       const h = el('div', 'cmt__head');
-      const tcb = el('button', 'cmt__tc', toTC(c.t));
+      const tcb = el('button', 'cmt__tc', where(c));
       tcb.type = 'button';
-      tcb.setAttribute('aria-label', `Aller à ${toTC(c.t)}`);
+      tcb.setAttribute('aria-label', `Aller à : ${where(c)}`);
       tcb.addEventListener('click', () => goTo(c, false));
       const who = el('span', 'cmt__who', c.who || '—');
       who.append(el('small', '', c.role === 'team' ? ' · BORDZZ' : ` · ${S.client}`));
@@ -1572,7 +1816,9 @@
         if (all.length) empty.textContent = 'Aucun commentaire dans ce filtre.';
         else if (canComment()) empty.textContent = role() === 'team'
           ? 'Aucun commentaire sur cette version. Vos notes s\'affichent ici, épinglées à leur timecode.'
-          : 'Aucun commentaire sur cette version pour l\'instant. Mettez la vidéo en pause là où vous voulez un changement, et écrivez-le sous le lecteur.';
+          : isPhotoOnly(curV)
+            ? 'Aucun commentaire sur cette version pour l\'instant. Choisissez une photo, et écrivez ce qu\'il faut changer sous l\'image.'
+            : 'Aucun commentaire sur cette version pour l\'instant. Mettez la vidéo en pause là où vous voulez un changement, et écrivez-le sous le lecteur.';
         else empty.textContent = 'Aucun commentaire sur cette version.';
       }
       lastActive = null;
@@ -1586,6 +1832,7 @@
       renderFoot();
       renderList();
       renderMarks();
+      renderMedia();
     }
 
     /* ------------------------------ Démarrage ------------------------------ */
@@ -3423,7 +3670,8 @@
      projets de bordzz.fr. Les fichiers passent par un dépôt temporaire
      (Supabase), puis la fonction « portfolio » les publie sur GitHub.
      ====================================================================== */
-  const PF_CATS = { aftermovie: 'Aftermovie', clip: 'Clip', festival: 'Festival', concert: 'Concert', sport: 'Sport' };
+  const PF_CATS = { aftermovie: 'Aftermovie', clip: 'Clip', festival: 'Festival', concert: 'Concert', sport: 'Sport', photo: 'Photo' };
+  const PF_MAX_PHOTOS = 60;
   const PF_MAX = 25 * 1048576;
   const PF_DRAFT = 'bz-portfolio-draft-v1';
   const PF_LINK = /^https:\/\/(www\.)?(youtube\.com|youtu\.be|vimeo\.com|player\.vimeo\.com)\/[^\s"<>]+$/i;
@@ -3463,7 +3711,8 @@
     return {
       list: () => call({ action: 'list' }),
       async upload(blob, kind, name, onProgress) {
-        const path = `${crypto.randomUUID()}/${name}.${kind === 'image' ? 'jpg' : 'mp4'}`;
+        const jpg = kind === 'image' || kind === 'photo';
+        const path = `${crypto.randomUUID()}/${name}.${jpg ? 'jpg' : 'mp4'}`;
         await loadScript(TUS_JS);
         const { data: { session } } = await sb.auth.getSession();
         if (!session) throw new Error('Votre session a expiré : reconnectez-vous.');
@@ -3476,7 +3725,7 @@
             uploadDataDuringCreation: true,
             removeFingerprintOnSuccess: true,
             storeFingerprintForResuming: false,
-            metadata: { bucketName: 'portfolio-inbox', objectName: path, contentType: kind === 'image' ? 'image/jpeg' : 'video/mp4', cacheControl: '60' },
+            metadata: { bucketName: 'portfolio-inbox', objectName: path, contentType: jpg ? 'image/jpeg' : 'video/mp4', cacheControl: '60' },
             chunkSize: 6 * 1024 * 1024,
             onProgress: (a, b) => onProgress && onProgress(b ? a / b : 0),
             onSuccess: resolve,
@@ -3570,6 +3819,29 @@
   async function pfImageFile(file, w, h) {
     const bmp = await createImageBitmap(file);
     return pfDraw(bmp, bmp.width, bmp.height, w, h);
+  }
+  // Une photo du projet : redressée, ramenée à 2400 px de côté au plus, en JPEG de moins de 4 Mo
+  async function pfPhoto(file, side = 2400, quality = 0.86) {
+    let bmp;
+    try { bmp = await createImageBitmap(file, { imageOrientation: 'from-image' }); } catch (e) {
+      throw new Error(`« ${file.name} » ne s'ouvre pas dans ce navigateur : exportez-la en JPEG.`);
+    }
+    const k = Math.min(1, side / Math.max(bmp.width, bmp.height));
+    const w = Math.round(bmp.width * k);
+    const h = Math.round(bmp.height * k);
+    const c = document.createElement('canvas');
+    c.width = w;
+    c.height = h;
+    c.getContext('2d').drawImage(bmp, 0, 0, w, h);
+    let blob = await pfJpeg(c, quality);
+    for (const q of [0.78, 0.7, 0.6]) { if (blob.size <= 3.8 * 1048576) break; blob = await pfJpeg(c, q); }
+    const tk = 240 / Math.max(w, h);
+    const t = document.createElement('canvas');
+    t.width = Math.round(w * tk);
+    t.height = Math.round(h * tk);
+    t.getContext('2d').drawImage(c, 0, 0, t.width, t.height);
+    if (bmp.close) bmp.close();
+    return { blob, w, h, thumb: t.toDataURL('image/jpeg', 0.7), canvas: c };
   }
   const PF_REC = ['video/mp4;codecs=avc1.42E01E', 'video/mp4;codecs=avc1', 'video/mp4']
     .find((t) => window.MediaRecorder && MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(t));
@@ -3698,7 +3970,8 @@
     const strip = (p) => {
       const out = { title: p.title, category: p.category, year: p.year, cover: p.cover, preview: p.preview ?? null,
         about: p.about || '', about_en: p.about_en || '',
-        videos: p.videos.map((v) => ({ title: v.title || '', src: v.src, poster: v.poster ?? null })) };
+        videos: (p.videos || []).map((v) => ({ title: v.title || '', src: v.src, poster: v.poster ?? null })) };
+      if (p.photos && p.photos.length) out.photos = p.photos.map((ph) => ({ src: ph.src, w: ph.w, h: ph.h }));
       return p.id ? { id: p.id, ...out } : out;
     };
     const sig = (list) => JSON.stringify(list.map(strip));
@@ -3736,7 +4009,8 @@
           const t = thumbs[i];
           if (!t || t.title !== p.title) return;
           if (t.cover) p._thumb = t.cover;
-          p.videos.forEach((v, j) => { if (t.videos[j]) v._thumb = t.videos[j]; });
+          (p.videos || []).forEach((v, j) => { if (t.videos[j]) v._thumb = t.videos[j]; });
+          (p.photos || []).forEach((ph, j) => { if (t.photos && t.photos[j]) ph._thumb = t.photos[j]; });
         });
         live.projects = JSON.parse(JSON.stringify(draft));
       }
@@ -3765,7 +4039,9 @@
       pfImgFallback(img);
       img.src = p._thumb || (pfIsPath(p.cover) ? `../${p.cover}` : '');
       const t = el('span', 'pfr__t');
-      t.append(el('b', '', p.title), el('small', '', `${PF_CATS[p.category] || p.category} · ${p.year}${p.videos.length > 1 ? ` · carrousel de ${p.videos.length} vidéos` : ''}${p.preview ? '' : ' · sans aperçu animé'}`));
+      const nv = (p.videos || []).length;
+      const np = (p.photos || []).length;
+      t.append(el('b', '', p.title), el('small', '', `${PF_CATS[p.category] || p.category} · ${p.year}${nv > 1 ? ` · carrousel de ${nv} vidéos` : ''}${!nv ? ' · 100 % photo' : ''}${np ? ` · ${plural(np, 'photo', 'photos')}` : ''}${nv && !p.preview ? ' · sans aperçu animé' : ''}`));
       const tag = !p.id || !liveSig.has(p.id) ? 'Nouveau' : liveSig.get(p.id) !== JSON.stringify(strip(p)) ? 'Modifié' : '';
       if (tag) t.append(el('em', 'pfr__tag', tag));
       const acts = el('span', 'pfr__acts');
@@ -3799,7 +4075,7 @@
       pubBtn.disabled = true;
       pubBtn.textContent = 'Publication…';
       try {
-        const thumbs = draft.map((p) => ({ title: p.title, cover: p._thumb, videos: p.videos.map((v) => v._thumb) }));
+        const thumbs = draft.map((p) => ({ title: p.title, cover: p._thumb, videos: (p.videos || []).map((v) => v._thumb), photos: (p.photos || []).map((ph) => ph._thumb) }));
         const r = await api.save(live.base, draft.map(strip));
         localStorage.removeItem(PF_DRAFT);
         toast(r.commit ? 'Publié : le site est à jour dans une minute environ.' : 'Rien à publier.', true);
@@ -3839,6 +4115,9 @@
     const coverFileWrap = $('[data-pick-filewrap]');
     const coverFileIn = $('[data-pick-file]');
     const pickHint = $('[data-pick-hint]');
+    const photoList = $('[data-pfe-photos]');
+    const photoIn = $('[data-pfe-photo-file]');
+    const photoDrop = $('[data-pfe-photo-drop]');
     let ed = null;
     let editing = -1;
     let working = false;
@@ -3848,8 +4127,25 @@
     // La source jouable d'une vidéo de l'éditeur (fichier choisi, ou vidéo déjà sur le site)
     const playSrc = (v) => (v.file ? (v.url || (v.url = objUrl(v.file))) : (!v.link && pfIsPath(v.src) ? `../${v.src}` : null));
 
+    // La photo choisie pour la vignette (projet sans vidéo) : son image, pour l'aperçu
+    const photoSrc = (ph) => (ph.file ? (ph.url || (ph.url = objUrl(ph.file))) : ph._thumb || (pfIsPath(ph.src) ? `../${ph.src}` : ''));
     function refreshCover(firstChanged) {
       const v0 = ed.videos[0];
+      if (!v0) {
+        // 100 % photo : la vignette est l'une des photos (la première, sauf choix)
+        coverFileWrap.hidden = true;
+        $('[data-pick-range]').hidden = true;
+        pickHint.hidden = false;
+        pickHint.textContent = ed.photos.length
+          ? 'Projet 100 % photo : la vignette est la photo marquée en rouge. Pour en changer, cliquez « Vignette » sous une autre photo.'
+          : 'Projet 100 % photo : ajoutez les photos, la première sert de vignette.';
+        const ph = ed.coverPhoto != null ? ed.photos[ed.coverPhoto] : null;
+        const keep = ed.coverPhoto == null && !!ed.cover && (pfIsPath(ed.cover) || !!ed._thumb) && !ed.coverFromVideo;
+        const shown = ph ? photoSrc(ph) : keep ? (ed._thumb || `../${ed.cover}`) : (ed.photos[0] ? photoSrc(ed.photos[0]) : '');
+        cover.set(null, { imgSrc: shown });
+        return;
+      }
+      pickHint.textContent = 'Faites glisser pour choisir l\'image de la vignette : l\'aperçu animé de 6 secondes démarre au même endroit.';
       const isLink = !!(v0 && (v0.link || (!v0.file && PF_LINK.test(v0.src || ''))));
       coverFileWrap.hidden = !isLink;
       pickHint.hidden = isLink;
@@ -3877,7 +4173,9 @@
         b.addEventListener('click', fn);
         return b;
       };
-      if (multi) {
+      if (!multi) {
+        tools.append(tool('Retirer', 'Retirer la vidéo (projet 100 % photo)', () => { ed.videos.splice(j, 1); renderVideos(true); }));
+      } else {
         const mv = (d) => {
           const [x] = ed.videos.splice(j, 1);
           ed.videos.splice(j + d, 0, x);
@@ -3994,8 +4292,9 @@
 
     function renderVideos(firstChanged) {
       ed.videos.forEach((v) => { if (v.mini) v.mini.destroy(); });
-      vidList.replaceChildren(...ed.videos.map(videoRow));
-      $('[data-pfe-addvid]').textContent = ed.videos.length > 1 ? '+ Ajouter une vidéo au carrousel' : '+ Ajouter une 2e vidéo (carrousel)';
+      vidList.replaceChildren(...(ed.videos.length ? ed.videos.map(videoRow) : [el('li', 'pfv__item', 'Aucune vidéo : projet 100 % photo.')]));
+      if (ed.photos) renderPhotos();
+      $('[data-pfe-addvid]').textContent = !ed.videos.length ? '+ Ajouter une vidéo' : ed.videos.length > 1 ? '+ Ajouter une vidéo au carrousel' : '+ Ajouter une 2e vidéo (carrousel)';
       if (firstChanged) refreshCover(true);
     }
 
@@ -4005,8 +4304,13 @@
       ed = p
         ? { id: p.id, _key: p._key, title: p.title, category: p.category, year: p.year, cover: p.cover, preview: p.preview, _thumb: p._thumb,
           about: p.about || '', about_en: p.about_en || '',
-          videos: p.videos.map((v) => ({ title: v.title, src: v.src, poster: v.poster, posterThumb: v._thumb, file: null, link: '' })) }
-        : { _key: uid(), title: '', category: 'aftermovie', year: String(new Date().getFullYear()), cover: null, preview: null, videos: [{ title: '', src: null, poster: null, file: null, link: '' }] };
+          videos: (p.videos || []).map((v) => ({ title: v.title, src: v.src, poster: v.poster, posterThumb: v._thumb, file: null, link: '' })),
+          photos: (p.photos || []).map((ph) => ({ src: ph.src, w: ph.w, h: ph.h, _thumb: ph._thumb, file: null })) }
+        : { _key: uid(), title: '', category: 'aftermovie', year: String(new Date().getFullYear()), cover: null, preview: null, videos: [{ title: '', src: null, poster: null, file: null, link: '' }], photos: [] };
+      ed.coverPhoto = null;
+      ed.coverFromVideo = !!(p && (p.videos || []).length);
+      photoIn.value = '';
+      renderPhotos();
       $('[data-pfe-title]').textContent = p ? `Modifier « ${p.title} »` : 'Nouveau projet';
       nameIn.value = ed.title;
       catIn.value = ed.category;
@@ -4025,16 +4329,79 @@
     }
     $('[data-pfe-addvid]').addEventListener('click', () => {
       if (ed.videos.length >= 20) return;
-      const wasSingle = ed.videos.length === 1;
+      const wasEmpty = !ed.videos.length;
       ed.videos.push({ title: '', src: null, poster: null, file: null, link: '' });
-      if (wasSingle && !ed.videos[0].title) ed.videos[0].title = '';
-      renderVideos(false);
+      renderVideos(wasEmpty);
     });
     coverFileIn.addEventListener('change', () => {
       const f = coverFileIn.files && coverFileIn.files[0];
       ed.coverFile = f || null;
       refreshCover(false);
     });
+
+    /* Les photos du projet */
+    function renderPhotos() {
+      $('[data-pfe-photo-count]').textContent = ed.photos.length ? `· ${ed.photos.length} / ${PF_MAX_PHOTOS}` : '';
+      const coverAt = !ed.videos.length ? (ed.coverPhoto != null ? ed.coverPhoto : (ed.cover && !ed.coverFromVideo ? -1 : 0)) : -1;
+      photoList.replaceChildren(...ed.photos.map((ph, k) => {
+        const li = el('li', `pfp__item${k === coverAt ? ' is-cover' : ''}`);
+        const im = el('img', 'pfp__img');
+        im.alt = '';
+        im.loading = 'lazy';
+        pfImgFallback(im);
+        im.src = photoSrc(ph);
+        li.append(im, el('span', 'pfp__n', String(k + 1).padStart(2, '0')));
+        if (ph.file) li.append(el('span', 'pfp__new', 'Nouvelle'));
+        const tools = el('span', 'pfp__tools');
+        const tool = (label, aria, fn, disabled) => {
+          const b = el('button', 'link', label);
+          b.type = 'button';
+          b.setAttribute('aria-label', aria);
+          b.title = aria;
+          b.disabled = !!disabled;
+          b.addEventListener('click', fn);
+          return b;
+        };
+        const mv = (d) => {
+          const [x] = ed.photos.splice(k, 1);
+          ed.photos.splice(k + d, 0, x);
+          if (ed.coverPhoto === k) ed.coverPhoto = k + d;
+          else if (ed.coverPhoto === k + d) ed.coverPhoto = k;
+          renderPhotos();
+        };
+        tools.append(
+          tool('←', `Avancer la photo ${k + 1}`, () => mv(-1), k === 0),
+          tool('→', `Reculer la photo ${k + 1}`, () => mv(1), k === ed.photos.length - 1),
+        );
+        if (!ed.videos.length) tools.append(tool('Vignette', `Prendre la photo ${k + 1} comme vignette du projet`, () => { ed.coverPhoto = k; renderPhotos(); }, k === coverAt));
+        tools.append(tool('✕', `Retirer la photo ${k + 1}`, () => {
+          ed.photos.splice(k, 1);
+          if (ed.coverPhoto === k) ed.coverPhoto = null;
+          else if (ed.coverPhoto != null && ed.coverPhoto > k) ed.coverPhoto -= 1;
+          renderPhotos();
+        }));
+        li.append(tools);
+        return li;
+      }));
+      if (!ed.videos.length) refreshCover(false);
+    }
+    async function addPhotos(files) {
+      const list = [...files].filter((f) => /^image\//.test(f.type) || /\.(jpe?g|png|webp)$/i.test(f.name));
+      if (!list.length) return;
+      const room = PF_MAX_PHOTOS - ed.photos.length;
+      if (list.length > room) toast(`${PF_MAX_PHOTOS} photos au plus : ${list.length - Math.max(0, room)} n'ont pas été ajoutées.`);
+      const seen = new Set(ed.photos.filter((ph) => ph.file).map((ph) => `${ph.file.name}|${ph.file.size}`));
+      list.slice(0, Math.max(0, room)).forEach((f) => {
+        if (seen.has(`${f.name}|${f.size}`)) return;
+        seen.add(`${f.name}|${f.size}`);
+        ed.photos.push({ src: null, w: 0, h: 0, file: f });
+      });
+      errEl.textContent = '';
+      renderPhotos();
+    }
+    photoIn.addEventListener('change', () => { addPhotos(photoIn.files || []); photoIn.value = ''; });
+    ['dragenter', 'dragover'].forEach((ev) => photoDrop.addEventListener(ev, () => photoDrop.classList.add('is-over')));
+    ['dragleave', 'drop'].forEach((ev) => photoDrop.addEventListener(ev, () => photoDrop.classList.remove('is-over')));
 
     function closeEditor() {
       cover.destroy();
@@ -4065,17 +4432,20 @@
       const bad = (m) => { errEl.textContent = m; };
       if (!ed.title) return bad('Il faut un titre.');
       if (!/^(19|20)\d{2}$/.test(ed.year)) return bad('L\'année doit s\'écrire sur 4 chiffres, ex. 2027.');
+      if (!ed.videos.length && !ed.photos.length) return bad('Il faut au moins une vidéo ou une photo.');
       for (let j = 0; j < ed.videos.length; j += 1) {
         const v = ed.videos[j];
         if (!v.file && !v.link && !v.src) return bad(multi ? `Il manque la vidéo ${j + 1}.` : 'Il manque la vidéo.');
         if (multi && !String(v.title || '').trim()) return bad(`Donnez un titre à la vidéo ${j + 1} : il s'affiche dans le carrousel.`);
       }
-      const v0 = ed.videos[0];
-      const v0Link = v0.link || (!v0.file && PF_LINK.test(v0.src || '') ? v0.src : '');
+      const v0 = ed.videos[0] || null;
+      const v0Link = v0 ? v0.link || (!v0.file && PF_LINK.test(v0.src || '') ? v0.src : '') : '';
+      // 100 % photo : la vignette vient de la photo choisie (sinon de la première, si la vignette actuelle n'est pas une photo)
+      const coverPh = v0 ? null : ed.coverPhoto != null ? ed.photos[ed.coverPhoto] : (!ed.cover || ed.coverFromVideo ? ed.photos[0] : null);
       // Nouvelle vignette (et nouvel aperçu) : projet sans vignette, image choisie, ou nouvelle première vidéo
-      const coverNeeded = !ed.cover || (!v0Link && (cover.dirty || !!v0.file)) || (!!v0Link && !!ed.coverFile);
-      if (v0Link && !ed.coverFile && !ed.cover) return bad('La première vidéo est un lien : choisissez une image pour la vignette.');
-      if (!v0Link && coverNeeded && !cover.playable) return bad('Pour fabriquer la vignette, choisissez de nouveau le fichier de la première vidéo.');
+      const coverNeeded = v0 ? !ed.cover || (!v0Link && (cover.dirty || !!v0.file)) || (!!v0Link && !!ed.coverFile) : !!coverPh;
+      if (v0 && v0Link && !ed.coverFile && !ed.cover) return bad('La première vidéo est un lien : choisissez une image pour la vignette.');
+      if (v0 && !v0Link && coverNeeded && !cover.playable) return bad('Pour fabriquer la vignette, choisissez de nouveau le fichier de la première vidéo.');
 
       working = true;
       okBtn.disabled = true;
@@ -4108,8 +4478,40 @@
           }
           out.videos.push(item);
         }
+        // 1 bis. Les photos (les nouvelles sont redimensionnées ici, puis envoyées une par une)
+        const nPh = ed.photos.length;
+        const outPhotos = [];
+        for (let k = 0; k < nPh; k += 1) {
+          const ph = ed.photos[k];
+          if (ph.file) {
+            progress(`Photo ${k + 1} sur ${nPh} : préparation…`, k / nPh);
+            const prep = await pfPhoto(ph.file);
+            ph._prep = prep;
+            const r = await api.upload(prep.blob, 'photo', `photo-${k + 1}`, (f) => progress(`Envoi de la photo ${k + 1} sur ${nPh} (${pfSize(prep.blob.size)})… ${Math.round(f * 100)} %`, (k + f) / nPh));
+            outPhotos.push({ src: { blob: r.blob }, w: prep.w, h: prep.h, _thumb: prep.thumb });
+          } else {
+            outPhotos.push({ src: ph.src, w: ph.w, h: ph.h, _thumb: ph._thumb });
+          }
+        }
+        if (outPhotos.length) out.photos = outPhotos;
         // 2. La vignette du projet et l'aperçu animé
-        if (coverNeeded) {
+        if (coverNeeded && coverPh) {
+          progress('Vignette prise dans la photo…', 0.5);
+          let c;
+          if (coverPh._prep) c = pfDraw(coverPh._prep.canvas, coverPh._prep.canvas.width, coverPh._prep.canvas.height, 1280, 720);
+          else {
+            let res = await fetch(`../${coverPh.src}`).catch(() => null);
+            if (!res || !res.ok) res = await fetch(pfRaw(`/${coverPh.src}`));
+            if (!res.ok) throw new Error('Photo de la vignette introuvable : réessayez dans une minute.');
+            c = await pfImageFile(await res.blob(), 1280, 720);
+          }
+          const r = await api.upload(await pfJpeg(c), 'image', 'cover', () => {});
+          out.cover = { blob: r.blob };
+          out._thumb = thumbOf(c);
+          out.preview = null;
+        } else if (!v0) {
+          out.preview = null;
+        } else if (coverNeeded) {
           let c;
           if (v0Link) {
             progress('Préparation de la vignette…', 0.3);

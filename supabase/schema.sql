@@ -83,6 +83,17 @@ alter table public.versions drop constraint if exists versions_video_safe;
 alter table public.versions add constraint versions_video_safe
   check (length(video) <= 2000 and video ~* '^(https://[^\s<>"]+|[^\s<>":]+)$') not valid;
 
+-- Photos : une version peut être une vidéo, une série de photos, ou les deux.
+-- photos = [{ path, w, h, name }], fichiers dans le stockage privé « review-photos » (dossier = id du projet)
+alter table public.versions alter column video drop not null;
+alter table public.versions add column if not exists photos jsonb not null default '[]'::jsonb;
+alter table public.versions drop constraint if exists versions_photos_ok;
+alter table public.versions add constraint versions_photos_ok
+  check (jsonb_typeof(photos) = 'array' and jsonb_array_length(photos) <= 200 and pg_column_size(photos) < 200000) not valid;
+alter table public.versions drop constraint if exists versions_has_media;
+alter table public.versions add constraint versions_has_media
+  check (video is not null or jsonb_array_length(photos) > 0) not valid;
+
 -- Un seul tour (non annulé) par version
 create unique index if not exists rounds_one_per_version on public.rounds (project_id, version_n) where cancelled_at is null;
 
@@ -102,6 +113,10 @@ create table if not exists public.comments (
   created_at timestamptz not null default now()
 );
 create index if not exists comments_project on public.comments (project_id, version_n);
+-- Commentaire sur une photo de la version : son numéro (0 = la première) ; null = sur la vidéo, au temps t
+alter table public.comments add column if not exists photo int;
+alter table public.comments drop constraint if exists comments_photo_ok;
+alter table public.comments add constraint comments_photo_ok check (photo is null or photo between 0 and 199) not valid;
 
 create table if not exists public.replies (
   id uuid primary key default gen_random_uuid(),
@@ -503,21 +518,49 @@ begin
   delete from public.code_attempts where project_id = p;
 end $$;
 
--- L'équipe met en ligne une nouvelle version (numérotée automatiquement)
-create or replace function public.add_version(p uuid, p_video text, p_note text) returns int
+-- L'équipe met en ligne une nouvelle version (numérotée automatiquement) : une vidéo, des photos, ou les deux.
+-- Les photos sont déjà dans le stockage « review-photos », dans le dossier du projet : on vérifie chacune.
+create or replace function public.add_version_media(p uuid, p_video text, p_photos jsonb, p_note text) returns int
 language plpgsql security definer set search_path = public as $$
 declare
   n int;
+  v text := nullif(trim(coalesce(p_video, '')), '');
+  ph jsonb := '[]'::jsonb;
+  e jsonb;
 begin
   if not public.is_team() then raise exception 'Réservé à l''équipe BORDZZ.'; end if;
-  if coalesce(trim(p_video), '') = '' then raise exception 'Il manque la vidéo.'; end if;
+  if p_photos is not null and jsonb_typeof(p_photos) <> 'array' then raise exception 'Liste de photos invalide.'; end if;
+  if jsonb_array_length(coalesce(p_photos, '[]'::jsonb)) > 200 then raise exception '200 photos au plus par version.'; end if;
+  for e in select x from jsonb_array_elements(coalesce(p_photos, '[]'::jsonb)) x loop
+    if jsonb_typeof(e) <> 'object'
+      or coalesce(e ->> 'path', '') !~ ('^' || p::text || '/[0-9a-f-]{36}\.jpg$')
+      or coalesce(e ->> 'w', '') !~ '^\d{1,5}$' or coalesce(e ->> 'h', '') !~ '^\d{1,5}$'
+      or (e ->> 'w')::int < 1 or (e ->> 'h')::int < 1 then
+      raise exception 'Photo invalide.';
+    end if;
+    if not exists (select 1 from storage.objects o where o.bucket_id = 'review-photos' and o.name = e ->> 'path') then
+      raise exception 'Une photo n''est pas arrivée sur le serveur : renvoyez la version.';
+    end if;
+    ph := ph || jsonb_build_array(jsonb_build_object('path', e ->> 'path', 'w', (e ->> 'w')::int, 'h', (e ->> 'h')::int,
+      'name', left(coalesce(e ->> 'name', ''), 200)));
+  end loop;
+  if v is null and jsonb_array_length(ph) = 0 then raise exception 'Il manque la vidéo ou les photos.'; end if;
   perform 1 from public.projects where id = p for update;
   n := public.latest_version(p) + 1;
-  insert into public.versions (project_id, n, note, video) values (p, n, coalesce(trim(p_note), ''), trim(p_video));
+  insert into public.versions (project_id, n, note, video, photos) values (p, n, coalesce(trim(p_note), ''), v, ph);
   update public.projects set approved_version = null, approved_at = null, approved_by_email = null, approved_by_name = null,
     delivery_url = null, delivered_at = null where id = p;
-  perform public._notify('version', p, jsonb_build_object('n', n, 'note', coalesce(trim(p_note), '')));
+  perform public._notify('version', p, jsonb_build_object('n', n, 'note', coalesce(trim(p_note), ''),
+    'photos', jsonb_array_length(ph), 'video', v is not null));
   return n;
+end $$;
+
+-- (ancienne forme, vidéo seule)
+create or replace function public.add_version(p uuid, p_video text, p_note text) returns int
+language plpgsql security definer set search_path = public as $$
+begin
+  if coalesce(trim(p_video), '') = '' then raise exception 'Il manque la vidéo.'; end if;
+  return public.add_version_media(p, p_video, '[]'::jsonb, p_note);
 end $$;
 
 -- L'équipe annule un tour (envoyé par erreur, ou pas par le client) : le client le récupère
@@ -798,11 +841,17 @@ begin
       'La V' || n || ' de « ' || pr.title || ' » est en ligne',
       'V' || n || ' en ligne', t,
       public._p('Bonjour[[prenom]],')
-        || public._p(case when n = 1 then 'Le premier montage de ' || t || ' est en ligne.'
-                          else 'La V' || n || ' de ' || t || ' est en ligne.' end)
+        || public._p(case when n = 1 and coalesce((d ->> 'video')::boolean, true) then 'Le premier montage de ' || t || ' est en ligne.'
+                          when n = 1 then 'La première sélection de photos de ' || t || ' est en ligne.'
+                          else 'La V' || n || ' de ' || t || ' est en ligne.' end
+             || case when coalesce((d ->> 'photos')::int, 0) > 0 then ' Elle contient ' || (d ->> 'photos') || ' photo'
+                  || case when (d ->> 'photos')::int > 1 then 's' else '' end
+                  || case when coalesce((d ->> 'video')::boolean, false) then ' en plus de la vidéo' else '' end || '.' else '' end)
         || case when n > 1 and note is not null then public._p('<b>Ce qui change&nbsp;:</b> ' || public._esc(note)) else '' end
         || public._p(case when remaining > 0 then
-             'Regardez-la, cliquez sur l''image pour commenter au moment exact, puis envoyez tous vos retours d''un coup. '
+             case when coalesce((d ->> 'video')::boolean, true) then 'Regardez-la, cliquez sur l''image pour commenter au moment exact'
+                  else 'Ouvrez chaque photo et commentez-la directement sur l''image' end
+             || ', puis envoyez tous vos retours d''un coup. '
              || 'Il vous reste <b>' || remaining || ' tour' || case when remaining > 1 then 's' else '' end || ' de retours</b> sur ' || pr.rounds_allowed || '.'
            else 'Les tours de retours prévus sont utilisés&nbsp;: il vous reste à valider cette version.' end)
         || case when n = 1 then howto else '' end,
@@ -2581,6 +2630,28 @@ exception when others then
 end $$;
 
 -- --------------------------------------------------------------------------
+-- Photos des versions (projets clients) : stockage privé, un dossier par projet
+-- (<id du projet>/<uuid>.jpg). L'équipe dépose et efface ; les personnes invitées
+-- sur le projet peuvent seulement les voir (par des liens signés, valables quelques heures).
+-- --------------------------------------------------------------------------
+do $$
+begin
+  insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+    values ('review-photos', 'review-photos', false, 10485760, array['image/jpeg'])
+    on conflict (id) do update set public = false, file_size_limit = excluded.file_size_limit, allowed_mime_types = excluded.allowed_mime_types;
+  execute 'drop policy if exists review_photos_insert on storage.objects';
+  execute 'create policy review_photos_insert on storage.objects for insert to authenticated with check (bucket_id = ''review-photos'' and public.is_team())';
+  execute 'drop policy if exists review_photos_select on storage.objects';
+  execute 'create policy review_photos_select on storage.objects for select to authenticated using (bucket_id = ''review-photos'' and (public.is_team() or (case when (storage.foldername(name))[1] ~ ''^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'' then public.is_member(((storage.foldername(name))[1])::uuid) else false end)))';
+  execute 'drop policy if exists review_photos_update on storage.objects';
+  execute 'create policy review_photos_update on storage.objects for update to authenticated using (bucket_id = ''review-photos'' and public.is_team()) with check (bucket_id = ''review-photos'' and public.is_team())';
+  execute 'drop policy if exists review_photos_delete on storage.objects';
+  execute 'create policy review_photos_delete on storage.objects for delete to authenticated using (bucket_id = ''review-photos'' and public.is_team())';
+exception when others then
+  raise notice 'Stockage des photos non créé (%) : les versions en photos ne marcheront pas.', sqlerrm;
+end $$;
+
+-- --------------------------------------------------------------------------
 -- Rester éveillé : sur le plan gratuit, Supabase met en pause un projet sans
 -- activité pendant 7 jours. Une petite écriture par jour l'en empêche :
 --   - une tâche planifiée dans la base (pg_cron), chaque jour à 5h17 (UTC) ;
@@ -2907,7 +2978,7 @@ declare
   open_anon text[] := array['quote_public', 'quote_accept', 'quote_refuse', 'quote_message', 'contact_request', 'ping'];
   -- Avec un compte : chaque fonction vérifie elle-même l'équipe (is_team) ou l'invitation (is_member)
   open_auth text[] := array['me', 'is_team', 'is_member', 'team_status', 'latest_version', 'rounds_used', 'my_draft_count', 'client_can_comment',
-    'send_round', 'approve_version', 'create_project', 'set_project_code', 'add_version', 'cancel_round', 'cancel_approval', 'set_delivery',
+    'send_round', 'approve_version', 'create_project', 'set_project_code', 'add_version', 'add_version_media', 'cancel_round', 'cancel_approval', 'set_delivery',
     'mail_log_recent', 'resend_mail', 'bunny_upload_start', 'bunny_video_status', 'bunny_upload_cancel',
     'quote_save', 'quote_send', 'quote_mark_sent', 'quote_duplicate', 'quote_mark_accepted', 'quote_set_status', 'quote_remind',
     'invoice_create', 'invoice_send', 'invoice_set_paid', 'invoice_cancel', 'doc_numbers', 'doc_number_set',

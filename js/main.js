@@ -177,7 +177,8 @@
   /* ------------------------------------------------------------------
      Vidéo de fond + bouton pause
      ------------------------------------------------------------------ */
-  const video = $('.hero__video');
+  // (page d'un projet sans aperçu animé : .hero__video est une image fixe, rien à lancer)
+  const video = $('video.hero__video');
   const toggle = $('[data-video-toggle]');
   const recLabel = $('[data-rec-label]');
   let heroPaused = false;
@@ -691,7 +692,7 @@
       b.className = 'endcard__next';
       b.textContent = `${$('.project__title', next).textContent.replace(/\s+/g, ' ').trim()} →`;
       b.addEventListener('click', () => {
-        if (next.dataset.video) window.location.href = next.href; // page du projet suivant
+        if (next.dataset.video || next.dataset.photos) window.location.href = next.href; // page du projet suivant
         else openPlayer(next);
       });
       kids.push(b);
@@ -790,7 +791,7 @@
     const m = location.hash.match(/^#p=(\d+)(?:&v=(\d+))?(?:&t=([\d.]+))?/);
     if (!m || !player || player.open) return;
     const a = $$('.project__link').find((l) => $('.project__n', l).textContent.trim() === m[1]);
-    if (!a) return;
+    if (!a || (a.dataset.photos && !a.dataset.video)) return;
     openPlayer(a);
     if (m[2] && reel) showReel(Number(m[2]) - 1);
     const t = Number(m[3] || 0);
@@ -810,7 +811,7 @@
     if (list) {
       list.addEventListener('click', (e) => {
         const a = e.target.closest('.project__link');
-        if (!a || a.dataset.video) return;
+        if (!a || a.dataset.video || a.dataset.photos) return; // projet 100 % photo : sa page
         e.preventDefault();
         openPlayer(a);
       });
@@ -863,6 +864,106 @@
         }
       });
     }
+  }
+
+  /* Bouton « Demander un devis » flottant : il apparaît une fois le haut de page passé,
+     et s'efface quand le formulaire de devis (ou le pied de page) est à l'écran */
+  /* Visionneuse des photos (pages projet) : plein écran, flèches, glisser du doigt, Échap */
+  const gallery = $('[data-gallery]');
+  if (gallery) {
+    const shots = $$('[data-photo]', gallery);
+    const items = shots.map((a) => ({ src: a.getAttribute('href'), alt: ($('img', a) || {}).alt || '', w: Number(a.dataset.w) || 3, h: Number(a.dataset.h) || 2 }));
+    const lb = document.createElement('dialog');
+    lb.className = 'lb';
+    lb.setAttribute('aria-label', tr('Photos du projet', 'Project photos'));
+    lb.innerHTML = '<div class="lb__bar"><span class="lb__n" data-lb-n></span><span class="lb__title" data-lb-title></span><button class="chip" type="button" data-lb-close></button></div>'
+      + '<div class="lb__stage" data-lb-stage><img class="lb__img" data-lb-img alt=""><button class="lb__nav lb__nav--prev" type="button" data-lb-prev>←</button><button class="lb__nav lb__nav--next" type="button" data-lb-next>→</button></div>'
+      + '<p class="lb__hint">' + tr('← → pour naviguer · Échap pour fermer', '← → to browse · Esc to close') + '</p>';
+    document.body.append(lb);
+    const img = $('[data-lb-img]', lb);
+    const nEl = $('[data-lb-n]', lb);
+    const closeBtn = $('[data-lb-close]', lb);
+    closeBtn.textContent = tr('Fermer ✕', 'Close ✕');
+    $('[data-lb-prev]', lb).setAttribute('aria-label', tr('Photo précédente', 'Previous photo'));
+    $('[data-lb-next]', lb).setAttribute('aria-label', tr('Photo suivante', 'Next photo'));
+    $('[data-lb-title]', lb).textContent = ($('#pj-title') || {}).textContent || '';
+    let at = 0;
+    const preload = (k) => { const it = items[(k + items.length) % items.length]; if (it) { const im = new Image(); im.src = it.src; } };
+    function showPhoto(k) {
+      at = (k + items.length) % items.length;
+      const it = items[at];
+      img.classList.remove('is-in');
+      img.src = it.src;
+      img.alt = it.alt;
+      img.width = it.w;
+      img.height = it.h;
+      nEl.textContent = `${pad2(at + 1)} / ${pad2(items.length)}`;
+      const done = () => requestAnimationFrame(() => img.classList.add('is-in'));
+      if (img.complete) done(); else img.addEventListener('load', done, { once: true });
+      preload(at + 1);
+      preload(at - 1);
+    }
+    lb.classList.toggle('is-single', items.length < 2);
+    shots.forEach((a, k) => a.addEventListener('click', (e) => {
+      e.preventDefault();
+      showPhoto(k);
+      root.classList.add('player-open');
+      if (cursorOn) root.classList.remove('has-cursor');
+      lb.showModal();
+      window.dispatchEvent(new CustomEvent('bz:track', { detail: { name: 'photo', title: $('[data-lb-title]', lb).textContent.trim() } }));
+    }));
+    lb.addEventListener('close', () => {
+      root.classList.remove('player-open');
+      if (cursorOn) root.classList.add('has-cursor');
+      const a = shots[at];
+      if (a) a.focus({ preventScroll: true });
+    });
+    closeBtn.addEventListener('click', () => lb.close());
+    $('[data-lb-prev]', lb).addEventListener('click', () => showPhoto(at - 1));
+    $('[data-lb-next]', lb).addEventListener('click', () => showPhoto(at + 1));
+    lb.addEventListener('click', (e) => { if (e.target === lb || e.target.matches('[data-lb-stage]')) lb.close(); });
+    lb.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowLeft') { e.preventDefault(); showPhoto(at - 1); }
+      else if (e.key === 'ArrowRight') { e.preventDefault(); showPhoto(at + 1); }
+    });
+    // Glisser du doigt : gauche / droite pour changer de photo
+    let x0 = null;
+    let y0 = 0;
+    img.addEventListener('pointerdown', (e) => { if (e.pointerType !== 'mouse') { x0 = e.clientX; y0 = e.clientY; } });
+    img.addEventListener('pointerup', (e) => {
+      if (x0 === null) return;
+      const dx = e.clientX - x0;
+      const dy = e.clientY - y0;
+      x0 = null;
+      if (Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy)) showPhoto(at + (dx < 0 ? 1 : -1));
+    });
+    img.addEventListener('pointercancel', () => { x0 = null; });
+  }
+
+  const fab = $('[data-fab]');
+  if (fab) {
+    const form = $('#contact') && $('.contact');
+    const hidden = new Set();
+    const watch = (el) => {
+      if (!el) return;
+      new IntersectionObserver(([e]) => {
+        if (e.isIntersecting) hidden.add(el); else hidden.delete(el);
+        syncFab();
+      }, { threshold: 0.1 }).observe(el);
+    };
+    const syncFab = () => fab.classList.toggle('is-on', window.scrollY > window.innerHeight * 0.6 && !hidden.size);
+    watch(form);
+    if (form) watch($('.ft'));
+    window.addEventListener('scroll', syncFab, { passive: true });
+    syncFab();
+    fab.addEventListener('click', (e) => {
+      window.dispatchEvent(new CustomEvent('bz:track', { detail: { name: 'contact', what: 'bouton-devis' } }));
+      if (!form) return; // page projet : le lien mène au formulaire de l'accueil
+      e.preventDefault();
+      $('#contact').scrollIntoView({ behavior: reduced ? 'auto' : 'smooth' });
+      const f = $('[data-qform] input[name="name"]');
+      if (f) setTimeout(() => f.focus({ preventScroll: true }), reduced ? 0 : 900);
+    });
   }
 
   /* Statistiques : les clics vers l'association (mail, adresse copiée, Instagram) */

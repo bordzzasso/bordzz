@@ -23,7 +23,7 @@
 //
 // Actions (POST, JSON) :
 //   { action: 'list' }                         → { projects, base }
-//   { action: 'stage', path, kind }            → { blob, size }
+//   { action: 'stage', path, kind }            → { blob, size }   (kind : video, preview, image, photo)
 //        (prend un fichier déposé dans le stockage « portfolio-inbox », le
 //         vérifie, l'envoie sur GitHub et l'efface du stockage)
 //   { action: 'save', base, projects }         → { ok, commit, message }
@@ -40,7 +40,7 @@ export const BUCKET = 'portfolio-inbox';
 export const AUTHOR_EMAIL = '360631064+bordzzasso@users.noreply.github.com';
 const PUBLISHABLE_KEY = 'sb_publishable_UoXdh83BVdcrNAyElKsNZg_bumTt2WS';
 
-export const CATEGORIES = { aftermovie: 'Aftermovie', clip: 'Clip', festival: 'Festival', concert: 'Concert', sport: 'Sport' };
+export const CATEGORIES = { aftermovie: 'Aftermovie', clip: 'Clip', festival: 'Festival', concert: 'Concert', sport: 'Sport', photo: 'Photo' };
 // Les mots de la liste selon la langue de la page
 export const WORDS = {
   fr: { play: 'Lecture', view: 'Voir', dir: 'projets', cats: CATEGORIES },
@@ -49,7 +49,9 @@ export const WORDS = {
 // Adresse de la page d'un projet (fabriquée par tools/build-projects.mjs) : projets/<id>/ (fr), projects/<id>/ (en)
 export const projectPath = (p, lang = 'fr') => `${(WORDS[lang] || WORDS.fr).dir}/${p.id}/`;
 const MB = 1048576;
-export const LIMITS = { video: 25 * MB, preview: 4 * MB, image: 3 * MB };
+export const LIMITS = { video: 25 * MB, preview: 4 * MB, image: 3 * MB, photo: 4 * MB };
+// Photos d'un projet : 60 au plus (projet mixte vidéos + photos, ou 100 % photo)
+export const MAX_PHOTOS = 60;
 const VIDEO_DIR = 'assets/video/projects/';
 const IMG_DIR = 'assets/img/projects/';
 const START = '<!-- portfolio:start -->';
@@ -101,7 +103,7 @@ function b64decodeText(b64) {
 
 // Le fichier est-il bien ce qu'il prétend être ? (MP4 : « ftyp » ; JPEG : FF D8 FF)
 export function looksLike(kind, bytes) {
-  if (kind === 'image') return bytes.length > 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+  if (kind === 'image' || kind === 'photo') return bytes.length > 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
   return bytes.length > 12 && String.fromCharCode(bytes[4], bytes[5], bytes[6], bytes[7]) === 'ftyp';
 }
 
@@ -111,12 +113,13 @@ export function looksLike(kind, bytes) {
 export function renderProjects(projects, lang = 'fr') {
   const w = WORDS[lang] || WORDS.fr;
   return projects.map((p, i) => {
-    const v0 = p.videos[0];
+    const v0 = (p.videos || [])[0];
+    const nPhotos = (p.photos || []).length;
     const media = p.preview
       ? `<video src="${esc(p.preview)}" poster="${esc(p.cover)}" muted loop playsinline preload="none"></video>`
       : `<img src="${esc(p.cover)}" alt="" loading="lazy">`;
     let reel = '';
-    if (p.videos.length > 1) {
+    if ((p.videos || []).length > 1) {
       reel = '          <ol class="project__reel" hidden>\n'
         + p.videos.map((v) => `            <li><a href="${esc(v.src)}"${v.poster ? ` data-poster="${esc(v.poster)}"` : ''}>${esc(v.title)}</a></li>\n`).join('')
         + '          </ol>\n';
@@ -126,7 +129,8 @@ export function renderProjects(projects, lang = 'fr') {
     const about = aboutText ? `          <p class="project__about" hidden>${esc(aboutText)}</p>\n` : '';
     return `        <li class="project" data-category="${esc(p.category)}" data-reveal>\n`
       // Un clic mène à la page du projet ; data-video sert au lecteur (liens « moment précis » #p=…)
-      + `          <a class="project__link" href="${esc(projectPath(p, lang))}" data-video="${esc(v0.src)}" data-cursor="${w.view}">\n`
+      // (projet 100 % photo : pas de data-video, data-photos = nombre de photos)
+      + `          <a class="project__link" href="${esc(projectPath(p, lang))}"${v0 ? ` data-video="${esc(v0.src)}"` : ''}${nPhotos ? ` data-photos="${nPhotos}"` : ''} data-cursor="${w.view}">\n`
       + `            <span class="project__n">${String(i + 1).padStart(3, '0')}</span>\n`
       + `            <span class="project__media">${media}</span>\n`
       + `            <span class="project__title" data-split>${esc(p.title)}</span>\n`
@@ -159,7 +163,7 @@ export function portfolioJson(projects) {
 export function managedRefs(projects) {
   const set = new Set();
   for (const p of projects || []) {
-    for (const f of [p.cover, p.preview, ...(p.videos || []).flatMap((v) => [v.src, v.poster])]) if (isManaged(f)) set.add(f);
+    for (const f of [p.cover, p.preview, ...(p.videos || []).flatMap((v) => [v.src, v.poster]), ...(p.photos || []).map((ph) => ph.src)]) if (isManaged(f)) set.add(f);
   }
   return set;
 }
@@ -207,7 +211,10 @@ export function prepare(input, oldProjects) {
     usedIds.add(id);
 
     const vids = Array.isArray(p.videos) ? p.videos : [];
-    if (!vids.length || vids.length > 20) throw new Oops(400, `${label} : il faut entre 1 et 20 vidéos.`);
+    const phs = Array.isArray(p.photos) ? p.photos : [];
+    if (vids.length > 20) throw new Oops(400, `${label} : 20 vidéos au plus.`);
+    if (phs.length > MAX_PHOTOS) throw new Oops(400, `${label} : ${MAX_PHOTOS} photos au plus.`);
+    if (!vids.length && !phs.length) throw new Oops(400, `${label} : il faut au moins une vidéo ou une photo.`);
     const multi = vids.length > 1;
     const usedV = new Set();
     const videos = vids.map((v, j) => {
@@ -221,9 +228,25 @@ export function prepare(input, oldProjects) {
       const poster = multi ? file(v?.poster, 'image', `${IMG_DIR}${id}/${vs}.jpg`, `${label}, vignette de la vidéo ${j + 1}`) : null;
       return { title: multi ? vt : '', src, poster };
     });
+    // Photos : un nom tiré du contenu du fichier (stable, jamais deux fois le même)
+    const usedP = new Set();
+    const photos = phs.map((ph, j) => {
+      const lab = `${label}, photo ${j + 1}`;
+      const val = ph?.src;
+      const name = val && typeof val === 'object' ? String(val.blob || '').slice(0, 12) : '';
+      const src = file(val, 'image', `${IMG_DIR}${id}/photos/${name}.jpg`, lab);
+      if (!src) throw new Oops(400, `${lab} : il manque le fichier.`);
+      if (usedP.has(src)) throw new Oops(400, `${lab} : cette photo est déjà dans le projet.`);
+      usedP.add(src);
+      const dim = (n) => { const x = Math.round(Number(n)); return x >= 1 && x <= 20000 ? x : null; };
+      const pw = dim(ph?.w);
+      const phh = dim(ph?.h);
+      if (!pw || !phh) throw new Oops(400, `${lab} : dimensions manquantes.`);
+      return { src, w: pw, h: phh };
+    });
     const cover = file(p.cover, 'image', `${IMG_DIR}${id}.jpg`, `${label}, vignette`);
     if (!cover) throw new Oops(400, `${label} : il manque la vignette.`);
-    const preview = file(p.preview, 'preview', multi ? `${VIDEO_DIR}${id}/preview.mp4` : `${VIDEO_DIR}${id}-preview.mp4`, `${label}, aperçu`);
+    const preview = !videos.length ? null : file(p.preview, 'preview', multi ? `${VIDEO_DIR}${id}/preview.mp4` : `${VIDEO_DIR}${id}-preview.mp4`, `${label}, aperçu`);
     const text = (v, what) => {
       const t = String(v || '').trim().replace(/\s+/g, ' ');
       if (t.length > 400) throw new Oops(400, `${label} : ${what} trop long (400 caractères au plus).`);
@@ -231,7 +254,7 @@ export function prepare(input, oldProjects) {
     };
     const about = text(p.about, 'texte de présentation');
     const about_en = text(p.about_en, 'texte en anglais');
-    return { id, title, category: p.category, year, cover, preview, videos, about, about_en };
+    return { id, title, category: p.category, year, cover, preview, videos, ...(photos.length ? { photos } : {}), about, about_en };
   });
 
   const newRefs = managedRefs(projects);
@@ -330,12 +353,12 @@ export async function run(body, deps) {
     const kind = body.kind;
     if (!/^[0-9a-f-]{36}\/[a-z0-9-]{1,40}\.(mp4|jpg)$/.test(path)) throw new Oops(400, 'Chemin de dépôt invalide.');
     if (!Object.hasOwn(LIMITS, kind)) throw new Oops(400, 'Type de fichier inconnu.');
-    if ((kind === 'image') !== path.endsWith('.jpg')) throw new Oops(400, 'Extension inattendue.');
+    if ((kind === 'image' || kind === 'photo') !== path.endsWith('.jpg')) throw new Oops(400, 'Extension inattendue.');
     const bytes = await deps.storage.download(path);
     try {
       if (!bytes || !bytes.length) throw new Oops(400, 'Fichier vide.');
       if (bytes.length > LIMITS[kind]) throw new Oops(400, `Fichier trop lourd (${Math.round(bytes.length / MB)} Mo, ${Math.round(LIMITS[kind] / MB)} Mo au plus).`);
-      if (!looksLike(kind, bytes)) throw new Oops(400, kind === 'image' ? 'Ce n\'est pas une image JPEG.' : 'Ce n\'est pas une vidéo MP4.');
+      if (!looksLike(kind, bytes)) throw new Oops(400, kind === 'image' || kind === 'photo' ? 'Ce n\'est pas une image JPEG.' : 'Ce n\'est pas une vidéo MP4.');
       const blob = await gh.blob(bytes);
       return { blob, size: bytes.length };
     } finally {

@@ -155,7 +155,7 @@
   <link rel="icon" href="assets/logo/favicon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <link rel="stylesheet" href="assets/fonts/martian-mono.css">
-  <link rel="stylesheet" href="css/style.css?v=2026-12-15b">
+  <link rel="stylesheet" href="css/style.css?v=2026-12-16">
 
   <script>
     // Intro (compte à rebours) : une seule fois par session, jamais si l'utilisateur limite les animations,
@@ -166,8 +166,8 @@
     if (/^#p=/.test(location.hash)) document.documentElement.classList.add('intro-seen');
   </script>
   <script src="js/config.js?v=2026-12-03" defer></script>
-  <script src="js/main.js?v=2026-12-15" defer></script>
-  <script src="js/stats.js?v=2026-12-03" defer></script>
+  <script src="js/main.js?v=2026-12-16" defer></script>
+  <script src="js/stats.js?v=2026-12-16" defer></script>
 </head>
 <body>
   <a class="skip" href="#main">Aller au contenu</a>
@@ -445,6 +445,7 @@
           <button class="chip" type="button" data-filter="festival" aria-pressed="false">Festival</button>
           <button class="chip" type="button" data-filter="concert" aria-pressed="false">Concert</button>
           <button class="chip" type="button" data-filter="sport" aria-pressed="false">Sport</button>
+          <button class="chip" type="button" data-filter="photo" aria-pressed="false">Photo</button>
         </div>
         <div class="views" role="group" aria-label="Affichage">
           <button class="chip" type="button" data-view="list" aria-pressed="true">Liste</button>
@@ -670,6 +671,9 @@
   </footer>
 
   <!-- ============ Éléments flottants ============ -->
+
+  <!-- Bouton « Demander un devis » qui reste à l'écran (masqué en haut de page et quand le formulaire est visible) -->
+  <a class="fab" href="#contact" data-fab data-cursor="Devis"><span class="btn__dot" aria-hidden="true"></span><span>Demander un devis</span><span class="fab__arrow" aria-hidden="true">→</span></a>
 
   <dialog class="player" aria-labelledby="player-title">
     <div class="player__bar">

@@ -1752,3 +1752,55 @@ body.cal-dragging .calb, body.cal-dragging .cale, body.cal-dragging .calw__more 
 }
 
 @media (hover: none) { .cal__keys { display: none; } }
+
+/* Portfolio : les photos d'un projet (ordre, vignette, retrait) */
+.pfp { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 8px; margin: 10px 0 0; padding: 0; list-style: none; }
+.pfp:empty { display: none; }
+.pfp__item { position: relative; display: grid; gap: 4px; }
+.pfp__img { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: cover; background: rgba(17, 17, 17, 0.2); }
+.pfp__item.is-cover .pfp__img { outline: 3px solid var(--rec, #ff3b1f); outline-offset: -3px; }
+.pfp__n { position: absolute; left: 4px; top: 4px; padding: 1px 5px; background: rgba(17, 17, 17, 0.75); color: #fff; font-size: 10px; }
+.pfp__new { position: absolute; right: 4px; top: 4px; padding: 1px 5px; background: var(--rec, #ff3b1f); color: #fff; font-size: 10px; text-transform: uppercase; }
+.pfp__tools { display: flex; justify-content: space-between; gap: 4px; font-size: 11px; }
+.pfp__tools .link { color: var(--ink); }
+.pfp__tools .link:disabled { opacity: 0.3; }
+.pfp__count { font-weight: 400; opacity: 0.6; }
+
+/* ---------- Versions avec photos ---------- */
+.stage__photo { position: absolute; inset: 0; z-index: 1; width: 100%; height: 100%; object-fit: contain; background: #000; user-select: none; -webkit-user-drag: none; }
+.stage.is-photo video, .stage.is-photo .stage__big { display: none; }
+.stage__nav {
+  position: absolute; top: 50%; z-index: 3;
+  width: 44px; height: 44px;
+  translate: 0 -50%;
+  border: 1px solid var(--line-2);
+  background: rgba(10, 10, 10, 0.55);
+  font-size: 16px;
+  cursor: pointer;
+  transition: opacity 0.3s, background-color 0.2s;
+}
+.stage__nav:hover { background: var(--paper-3); color: var(--ink); }
+.stage__nav--prev { left: 10px; }
+.stage__nav--next { right: 10px; }
+.stage.is-drawing .stage__nav { opacity: 0; pointer-events: none; }
+.review .bar[hidden] { display: none; }
+.media { margin-top: 10px; }
+.media__list { display: flex; gap: 6px; margin: 0; padding: 0 0 6px; list-style: none; overflow-x: auto; scrollbar-width: thin; }
+.media__item {
+  position: relative; flex: none;
+  width: 92px; height: 62px;
+  padding: 0;
+  border: 1px solid var(--line-2);
+  background: #000 center / cover no-repeat;
+  color: var(--paper-3);
+  font: inherit; font-size: 10px; text-transform: uppercase; letter-spacing: 0.06em;
+  cursor: pointer;
+  opacity: 0.6;
+  transition: opacity 0.2s, outline-color 0.2s;
+}
+.media__item:hover { opacity: 0.9; }
+.media__item[aria-current="true"] { opacity: 1; outline: 2px solid var(--rec); outline-offset: -2px; }
+.media__item img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.media__item--video { display: grid; place-items: center; }
+.media__n { position: absolute; left: 3px; bottom: 3px; padding: 0 4px; background: rgba(10, 10, 10, 0.75); }
+.media__c { position: absolute; right: 3px; top: 3px; min-width: 16px; padding: 0 4px; background: var(--rec); color: var(--ink); font-weight: 700; text-align: center; }

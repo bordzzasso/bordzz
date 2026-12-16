@@ -40,18 +40,21 @@ const L = {
     skip: 'Aller au contenu', homeLabel: 'BORDZZ — accueil', navLabel: 'Navigation principale', mobileNav: 'Navigation mobile',
     nav: [['presentation', 'Présentation'], ['equipe', 'Équipe'], ['projets', 'Projets'], ['contact', 'Contact']],
     langLabel: 'Langue', menu: 'Menu', crumbs: "Fil d'Ariane", projectsWord: 'Projets',
-    watch: 'Regarder le film', watchMany: 'Regarder les vidéos', pause: 'Pause', play: 'Lecture',
+    watch: 'Regarder le film', watchMany: 'Regarder les vidéos', seePhotos: 'Voir les photos', pause: 'Pause', play: 'Lecture', zoom: 'Agrandir',
     count: (n) => (n > 1 ? `${n} vidéos` : '1 vidéo'),
+    countPh: (n) => (n > 1 ? `${n} photos` : '1 photo'),
     secVideos: (n) => (n > 1 ? `Vidéos · ${n} films` : 'Vidéo · le film'),
+    secPhotos: (n) => `Photos · ${n > 1 ? `${n} images` : 'une image'}`,
+    photoAlt: (name, k) => `${name}, photo ${k} par BORDZZ`,
     secSheet: 'Le projet · fiche technique', secAll: 'Tous les projets · aftermovies, clips, concerts',
-    fProject: 'Projet', fType: 'Type', fYear: 'Année', fVideos: 'Vidéos', fBy: 'Réalisation',
+    fProject: 'Projet', fType: 'Type', fYear: 'Année', fVideos: 'Vidéos', fPhotos: 'Photos', fBy: 'Réalisation',
     by: 'association loi 1901 de production vidéo',
     ctaLead: 'Un projet comme ça&nbsp;? On en fait un film.',
     ctaSub: 'Aftermovies, clips, festivals, concerts, sport, partout en francophonie. Devis gratuit, réponse sous 48&nbsp;h.',
     ctaBtn: 'Demander un devis', contact: '/#contact', copy: "Copier l'adresse",
     viewsLabel: 'Affichage', list: 'Liste', grid: 'Grille', cols: ['N°', 'Projet', 'Catégorie', 'Année'],
     ft: '© 2026 BORDZZ — Association de production vidéo', top: 'Haut de page ↑',
-    desc: (p) => `${p.title}, vidéo réalisée par BORDZZ, association de production vidéo.`,
+    desc: (p) => `${p.title}, ${(p.videos || []).length ? 'vidéo réalisée' : 'photos réalisées'} par BORDZZ, association de production vidéo.`,
     about: (p) => p.about,
   },
   en: {
@@ -59,18 +62,21 @@ const L = {
     skip: 'Skip to content', homeLabel: 'BORDZZ — home', navLabel: 'Main navigation', mobileNav: 'Mobile navigation',
     nav: [['presentation', 'About'], ['equipe', 'Team'], ['projets', 'Work'], ['contact', 'Contact']],
     langLabel: 'Language', menu: 'Menu', crumbs: 'Breadcrumb', projectsWord: 'Work',
-    watch: 'Watch the film', watchMany: 'Watch the videos', pause: 'Pause', play: 'Play',
+    watch: 'Watch the film', watchMany: 'Watch the videos', seePhotos: 'See the photos', pause: 'Pause', play: 'Play', zoom: 'Enlarge',
     count: (n) => (n > 1 ? `${n} videos` : '1 video'),
+    countPh: (n) => (n > 1 ? `${n} photos` : '1 photo'),
     secVideos: (n) => (n > 1 ? `Videos · ${n} films` : 'Video · the film'),
+    secPhotos: (n) => `Photos · ${n > 1 ? `${n} images` : 'one image'}`,
+    photoAlt: (name, k) => `${name}, photo ${k} by BORDZZ`,
     secSheet: 'The project · fact sheet', secAll: 'All projects · aftermovies, music videos, concerts',
-    fProject: 'Project', fType: 'Type', fYear: 'Year', fVideos: 'Videos', fBy: 'Made by',
+    fProject: 'Project', fType: 'Type', fYear: 'Year', fVideos: 'Videos', fPhotos: 'Photos', fBy: 'Made by',
     by: 'non-profit video production collective',
     ctaLead: 'A project like this? Let’s make it a film.',
     ctaSub: 'Aftermovies, music videos, festivals, concerts, sport, across the French-speaking world. Free quote, reply within 48 hours.',
     ctaBtn: 'Request a quote', contact: '/en#contact', copy: 'Copy address',
     viewsLabel: 'View', list: 'List', grid: 'Grid', cols: ['No.', 'Project', 'Category', 'Year'],
     ft: '© 2026 BORDZZ — Non-profit video production', top: 'Back to top ↑',
-    desc: (p) => `${p.title}, a video by BORDZZ, non-profit video production collective.`,
+    desc: (p) => `${p.title}, ${(p.videos || []).length ? 'a video' : 'photos'} by BORDZZ, non-profit video production collective.`,
     about: (p) => p.about_en || p.about,
   },
 };
@@ -131,8 +137,14 @@ function page(p, i, lang) {
   const altUrl = `${SITE}/${projectPath(p, other)}`;
   const n = pad(i + 1, 3);
   const poster = (v) => v.poster || p.cover;
-  const vids = p.videos.map((v) => ({ ...v, date: uploaded(v.src), label: v.title || kind || name }));
+  const vids = (p.videos || []).map((v) => ({ ...v, date: uploaded(v.src), label: v.title || kind || name }));
   const many = vids.length > 1;
+  const photos = (p.photos || []).map((ph) => ({ ...ph, date: uploaded(ph.src) }));
+  const counts = [vids.length ? t.count(vids.length) : '', photos.length ? t.countPh(photos.length) : ''].filter(Boolean);
+  // Numéros des sections : (01) vidéos, puis photos, fiche, tous les projets (selon ce que contient le projet)
+  let secN = 0;
+  const num = () => `(${pad(++secN)})`;
+  const org = { '@id': `${SITE}/#org` };
 
   const ld = {
     '@context': 'https://schema.org',
@@ -149,6 +161,20 @@ function page(p, i, lang) {
         genre: cat,
         creator: { '@id': `${SITE}/#org` },
         publisher: { '@type': 'Organization', '@id': `${SITE}/#org`, name: 'BORDZZ', url: `${SITE}/`, logo: { '@type': 'ImageObject', url: `${SITE}/assets/logo/bordzz-square.png`, width: 512, height: 512 } },
+      })),
+      // Les photos (Google Images : auteur et crédit)
+      ...photos.map((ph, k) => ({
+        '@type': 'ImageObject',
+        '@id': `${url}#photo-${k + 1}`,
+        name: t.photoAlt(name, k + 1),
+        contentUrl: abs(ph.src),
+        width: ph.w,
+        height: ph.h,
+        uploadDate: ph.date,
+        creator: org,
+        copyrightHolder: org,
+        creditText: 'BORDZZ',
+        copyrightNotice: `© ${p.year} BORDZZ`,
       })),
       {
         '@type': 'BreadcrumbList',
@@ -179,6 +205,13 @@ function page(p, i, lang) {
           </a>
         </li>`).join('\n');
 
+  // Les photos : une grille ; un clic ouvre la visionneuse plein écran (js/main.js)
+  const photoItems = photos.map((ph, k) => `        <li data-reveal style="--d:${(Math.min(k % 6, 5) * 0.05).toFixed(2)}s">
+          <a class="pj-photo" href="/${esc(ph.src)}" data-photo="${k}" data-w="${ph.w}" data-h="${ph.h}" data-cursor="${t.zoom}">
+            <img src="/${esc(ph.src)}" alt="${esc(t.photoAlt(name, k + 1))}" width="${ph.w}" height="${ph.h}" loading="${k < 4 ? 'eager' : 'lazy'}" decoding="async">
+          </a>
+        </li>`).join('\n');
+
   const heroMedia = p.preview
     ? `<video class="hero__video" muted loop playsinline preload="none" poster="/${esc(p.cover)}" src="/${esc(p.preview)}"></video>`
     : `<img class="hero__video" src="/${esc(p.cover)}" alt="">`;
@@ -206,16 +239,16 @@ function page(p, i, lang) {
   <link rel="alternate" hreflang="fr" href="${SITE}/${projectPath(p, 'fr')}">
   <link rel="alternate" hreflang="en" href="${SITE}/${projectPath(p, 'en')}">
   <link rel="alternate" hreflang="x-default" href="${SITE}/${projectPath(p, 'fr')}">
-  <meta property="og:type" content="video.other">
+  <meta property="og:type" content="${vids.length ? 'video.other' : 'website'}">
   <meta property="og:site_name" content="BORDZZ">
   <meta property="og:locale" content="${t.locale}">
   <meta property="og:url" content="${url}">
   <meta property="og:title" content="${esc(plain)}">
   <meta property="og:description" content="${esc(desc)}">
   <meta property="og:image" content="${abs(p.cover)}">
-  <meta property="og:video" content="${abs(vids[0].src)}">
+${vids.length ? `  <meta property="og:video" content="${abs(vids[0].src)}">
   <meta property="og:video:type" content="video/mp4">
-  <meta name="twitter:card" content="summary_large_image">
+` : ''}  <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="${esc(plain)}">
   <meta name="twitter:description" content="${esc(desc)}">
   <meta name="twitter:image" content="${abs(p.cover)}">
@@ -230,7 +263,7 @@ ${ldText}
 ${B.head}
   <script src="/js/config.js?v=2026-12-03" defer></script>
   <script src="/${B.js}" defer></script>
-  <script src="/js/stats.js?v=2026-12-03" defer></script>
+  <script src="/js/stats.js?v=2026-12-16" defer></script>
 </head>
 <body class="pj-page">
   <a class="skip" href="#main">${t.skip}</a>
@@ -282,18 +315,24 @@ ${navMob}
 
         <div class="hero__bottom">
           <div class="hero__intro">
-            <p class="pj-hero__meta"><span>(${n})</span><span>${esc(cat)}</span><span>${esc(p.year)}</span><span>${t.count(vids.length)}</span></p>
+            <p class="pj-hero__meta"><span>(${n})</span><span>${esc(cat)}</span><span>${esc(p.year)}</span>${counts.map((c) => `<span>${c}</span>`).join('')}</p>
             <h1 class="pj-hero__title display" id="pj-title" data-reveal data-split>${esc(name)}</h1>
 ${kind ? `            <p class="pj-hero__kind display">${esc(kind)}</p>\n` : ''}${about ? `            <p class="hero__lede">${esc(about)}</p>\n` : ''}          </div>
           <div class="hero__actions">
-            <a class="btn" href="/${esc(vids[0].src)}" data-play="0" data-cursor="${t.play}" data-magnetic>
+${vids.length ? `            <a class="btn" href="/${esc(vids[0].src)}" data-play="0" data-cursor="${t.play}" data-magnetic>
               <span class="btn__dot" aria-hidden="true"></span>
               <span class="btn__label">${many ? t.watchMany : t.watch}</span>
               <span class="btn__arrow" aria-hidden="true">▶</span>
             </a>
-            <button class="hero__toggle" type="button" data-video-toggle>
+` : ''}${photos.length ? `            <a class="${vids.length ? 'chip' : 'btn'}" href="#photos" data-cursor="${t.seePhotos.split(' ').pop()}"${vids.length ? '' : ' data-magnetic'}>${vids.length ? t.seePhotos : `
+              <span class="btn__dot" aria-hidden="true"></span>
+              <span class="btn__label">${t.seePhotos}</span>
+              <span class="btn__arrow" aria-hidden="true">↓</span>
+            `}</a>
+` : ''}${p.preview ? `            <button class="hero__toggle" type="button" data-video-toggle>
               <span aria-hidden="true" data-toggle-icon>❚❚</span> <span data-toggle-label>${t.pause}</span>
             </button>
+` : ''}
           </div>
         </div>
       </div>
@@ -307,11 +346,11 @@ ${strip}
       </div>
     </div>
 
-    <!-- ============ 01 — VIDÉOS ============ -->
+${vids.length ? `    <!-- ============ VIDÉOS ============ -->
     <div class="anchor" id="videos" aria-hidden="true"></div>
     <section class="sec pj-videos stack" data-tone="dark" aria-labelledby="videos-title">
       <header class="sec__head" data-reveal>
-        <span class="sec__num">(01)</span>
+        <span class="sec__num">${num()}</span>
         <h2 class="sec__title" id="videos-title" data-scramble data-scramble-in>${t.secVideos(vids.length)}</h2>
         <span class="sec__rule"></span>
       </header>
@@ -319,12 +358,25 @@ ${strip}
 ${shots}
       </ol>
     </section>
-
+` : ''}${photos.length ? `
+    <!-- ============ PHOTOS ============ -->
+    <div class="anchor" id="photos" aria-hidden="true"></div>
+    <section class="sec pj-videos pj-photos-sec stack" data-tone="dark" aria-labelledby="photos-title">
+      <header class="sec__head" data-reveal>
+        <span class="sec__num">${num()}</span>
+        <h2 class="sec__title" id="photos-title" data-scramble data-scramble-in>${t.secPhotos(photos.length)}</h2>
+        <span class="sec__rule"></span>
+      </header>
+      <ol class="pj-photos" data-gallery>
+${photoItems}
+      </ol>
+    </section>
+` : ''}
     <!-- ============ 02 — FICHE ============ -->
     <div class="anchor" id="fiche" aria-hidden="true"></div>
     <section class="sec paper stack pj-sheet" data-tone="light" aria-labelledby="sheet-title">
       <header class="sec__head" data-reveal>
-        <span class="sec__num">(02)</span>
+        <span class="sec__num">${num()}</span>
         <h2 class="sec__title" id="sheet-title" data-scramble data-scramble-in>${t.secSheet}</h2>
         <span class="sec__rule"></span>
       </header>
@@ -335,8 +387,9 @@ ${about ? `          <p class="pj-sheet__about" data-reveal>${esc(about)}</p>\n`
             <div class="fact"><dt>${t.fProject}</dt><dd>${esc(p.title)}</dd></div>
             <div class="fact"><dt>${t.fType}</dt><dd>${esc(cat)}</dd></div>
             <div class="fact"><dt>${t.fYear}</dt><dd>${esc(p.year)}</dd></div>
-            <div class="fact"><dt>${t.fVideos}</dt><dd>${many ? `${t.count(vids.length)} : ${vids.map((v) => esc(v.label)).join(', ')}` : t.count(1)}</dd></div>
-            <div class="fact"><dt>${t.fBy}</dt><dd><a href="${t.home}">BORDZZ</a>, ${t.by}</dd></div>
+${vids.length ? `            <div class="fact"><dt>${t.fVideos}</dt><dd>${many ? `${t.count(vids.length)} : ${vids.map((v) => esc(v.label)).join(', ')}` : t.count(1)}</dd></div>
+` : ''}${photos.length ? `            <div class="fact"><dt>${t.fPhotos}</dt><dd>${t.countPh(photos.length)}</dd></div>
+` : ''}            <div class="fact"><dt>${t.fBy}</dt><dd><a href="${t.home}">BORDZZ</a>, ${t.by}</dd></div>
           </dl>
         </div>
       </div>
@@ -356,7 +409,7 @@ ${about ? `          <p class="pj-sheet__about" data-reveal>${esc(about)}</p>\n`
     <section class="sec work stack" data-tone="dark" aria-labelledby="work-title">
       <div class="work__bg" aria-hidden="true"><video muted loop playsinline preload="none"></video></div>
       <header class="sec__head" data-reveal>
-        <span class="sec__num">(03)</span>
+        <span class="sec__num">${num()}</span>
         <h2 class="sec__title" id="work-title" data-scramble data-scramble-in>${t.secAll}</h2>
         <span class="sec__rule"></span>
       </header>
@@ -383,6 +436,8 @@ ${listHtml(p, lang)}      </ul>
       <a href="#top">${t.top}</a>
     </div>
   </footer>
+
+  <a class="fab" href="${t.contact}" data-fab data-cursor="${lang === 'fr' ? 'Devis' : 'Quote'}"><span class="btn__dot" aria-hidden="true"></span><span>${t.ctaBtn}</span><span class="fab__arrow" aria-hidden="true">→</span></a>
 
 ${B.player}
 </body>

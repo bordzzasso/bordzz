@@ -5,7 +5,7 @@
   <!-- Sécurité : la page ne peut charger que ce qui est listé ici (politique CSP). Un script
        écrit dans la page n'est accepté que par son empreinte (sha256) : si on le modifie,
        recalculer l'empreinte, sinon le navigateur le bloquera. -->
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.2/dist/umd/supabase.js https://cdn.jsdelivr.net/npm/hls.js@1.7.4/dist/hls.min.js https://cdn.jsdelivr.net/npm/tus-js-client@4.3.1/dist/tus.min.js; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://vz-b56349e0-1c6.b-cdn.net https://raw.githubusercontent.com; media-src 'self' blob: https://vz-b56349e0-1c6.b-cdn.net https://raw.githubusercontent.com; font-src 'self'; connect-src 'self' https://ganvxtfuahzgnhnnxzxe.supabase.co wss://ganvxtfuahzgnhnnxzxe.supabase.co https://ganvxtfuahzgnhnnxzxe.storage.supabase.co https://vz-b56349e0-1c6.b-cdn.net https://video.bunnycdn.com; worker-src 'self' blob:; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'self'; manifest-src 'self'; upgrade-insecure-requests">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.2/dist/umd/supabase.js https://cdn.jsdelivr.net/npm/hls.js@1.7.4/dist/hls.min.js https://cdn.jsdelivr.net/npm/tus-js-client@4.3.1/dist/tus.min.js; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://vz-b56349e0-1c6.b-cdn.net https://raw.githubusercontent.com https://ganvxtfuahzgnhnnxzxe.supabase.co; media-src 'self' blob: https://vz-b56349e0-1c6.b-cdn.net https://raw.githubusercontent.com; font-src 'self'; connect-src 'self' https://ganvxtfuahzgnhnnxzxe.supabase.co wss://ganvxtfuahzgnhnnxzxe.supabase.co https://ganvxtfuahzgnhnnxzxe.storage.supabase.co https://vz-b56349e0-1c6.b-cdn.net https://video.bunnycdn.com; worker-src 'self' blob:; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'self'; manifest-src 'self'; upgrade-insecure-requests">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Espace client — BORDZZ</title>
   <!-- Page privée : chaque client y accède avec son email, jamais indexée -->
@@ -24,9 +24,9 @@
   <link rel="icon" href="../assets/logo/favicon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="../apple-touch-icon.png">
   <link rel="stylesheet" href="../assets/fonts/martian-mono.css">
-  <link rel="stylesheet" href="espace.css?v=25">
+  <link rel="stylesheet" href="espace.css?v=26">
   <script src="../js/config.js?v=2026-12-03" defer></script>
-  <script src="espace.js?v=36" defer></script>
+  <script src="espace.js?v=37" defer></script>
 </head>
 <body>
   <p class="toast" data-toast role="alert" hidden></p>
@@ -345,10 +345,18 @@
         <div class="stage" data-stage>
           <span class="crop crop--tl"></span><span class="crop crop--tr"></span><span class="crop crop--bl"></span><span class="crop crop--br"></span>
           <video data-video playsinline preload="metadata"></video>
+          <img class="stage__photo" data-photo alt="" hidden>
           <canvas class="ink" data-ink aria-hidden="true"></canvas>
           <p class="stage__hint" data-draw-hint hidden>Dessinez sur l'image, puis écrivez votre commentaire.</p>
           <p class="stage__empty" data-stage-empty hidden></p>
           <button class="stage__big" type="button" data-bigplay aria-label="Lecture">▶</button>
+          <button class="stage__nav stage__nav--prev" type="button" data-photo-prev aria-label="Photo précédente (←)" hidden>←</button>
+          <button class="stage__nav stage__nav--next" type="button" data-photo-next aria-label="Photo suivante (→)" hidden>→</button>
+        </div>
+
+        <!-- Version avec photos : la vidéo (s'il y en a une) et chaque photo, à choisir ici -->
+        <div class="media" data-media hidden>
+          <ol class="media__list" data-media-list></ol>
         </div>
 
         <div class="bar">
@@ -457,11 +465,16 @@
   <dialog class="confirm confirm--wide" data-version-dlg aria-labelledby="version-title">
     <form method="dialog" data-version-form>
       <h2 id="version-title">Nouvelle version</h2>
-      <p>Glissez le montage tel qu'il sort de l'export&nbsp;: il part directement chez Bunny. Dès que Bunny l'a préparé, la version est mise en ligne et le client est prévenu par mail.</p>
+      <p>Glissez le montage tel qu'il sort de l'export&nbsp;: il part directement chez Bunny. Des photos aussi, avec ou sans vidéo. Dès que tout est prêt, la version est mise en ligne et le client est prévenu par mail.</p>
       <label class="drop" data-drop>
         <input class="drop__input" type="file" accept="video/*,.mov,.mp4,.m4v,.mkv" data-version-file>
         <span class="drop__main" data-drop-label>Glissez la vidéo ici, ou cliquez pour la choisir</span>
         <span class="drop__sub" data-drop-sub>MP4, MOV… sans la compresser&nbsp;: Bunny s'en charge.</span>
+      </label>
+      <label class="drop drop--sm" data-vphoto-drop>
+        <input class="drop__input" type="file" accept="image/jpeg,image/png,image/webp" multiple data-vphoto-file>
+        <span class="drop__main" data-vphoto-label>+ Des photos (avec ou sans vidéo)&nbsp;: glissez-les ici</span>
+        <span class="drop__sub" data-vphoto-sub>JPEG ou PNG en pleine taille&nbsp;: elles sont réduites à 2560&nbsp;px avant l'envoi. 200 au plus.</span>
       </label>
       <div class="up" data-up hidden>
         <div class="up__bar"><i data-up-fill></i></div>
@@ -493,7 +506,7 @@
         <label class="field field--paper"><span>Catégorie</span>
           <select data-pfe-cat>
             <option value="aftermovie">Aftermovie</option><option value="clip">Clip</option><option value="festival">Festival</option>
-            <option value="concert">Concert</option><option value="sport">Sport</option>
+            <option value="concert">Concert</option><option value="sport">Sport</option><option value="photo">Photo</option>
           </select></label>
         <label class="field field--paper"><span>Année</span>
           <input type="text" inputmode="numeric" maxlength="4" autocomplete="off" data-pfe-year></label>
@@ -504,9 +517,18 @@
       </div>
 
       <h3 class="dlg__h">Vidéos</h3>
-      <p class="dlg__p">Une vidéo, ou plusieurs pour un carrousel&nbsp;: la première s'ouvre en premier.</p>
+      <p class="dlg__p">Une vidéo, ou plusieurs pour un carrousel&nbsp;: la première s'ouvre en premier. Aucune vidéo&nbsp;: projet 100&nbsp;% photo.</p>
       <ol class="pfv" data-pfe-videos></ol>
       <button class="btn btn--ghost pfe__addvid" type="button" data-pfe-addvid>+ Ajouter une vidéo au carrousel</button>
+
+      <h3 class="dlg__h">Photos <span class="pfp__count" data-pfe-photo-count></span></h3>
+      <p class="dlg__p">Elles s'affichent en grille sur la page du projet (et en plein écran au clic). JPEG ou PNG, en pleine tailleJPEG ou PNG, en pleine taille&nbsp;: elles sont redimensionnées ici avant l'envoi (2400&nbsp;px). 60 au plus.nbsp;: elles sont redimensionnées ici avant l'envoi (2400JPEG ou PNG, en pleine taille&nbsp;: elles sont redimensionnées ici avant l'envoi (2400&nbsp;px). 60 au plus.nbsp;px). 60 au plus.</p>
+      <label class="drop drop--sm" data-pfe-photo-drop>
+        <input class="drop__input" type="file" accept="image/jpeg,image/png,image/webp" multiple data-pfe-photo-file>
+        <span class="drop__main">Glissez les photos ici, ou cliquez pour les choisir</span>
+        <span class="drop__sub">Plusieurs d'un coup&nbsp;; l'ordre se règle ensuite avec les flèches.</span>
+      </label>
+      <ol class="pfp" data-pfe-photos></ol>
 
       <h3 class="dlg__h">Vignette et aperçu</h3>
       <div class="pick" data-pfe-pick>
