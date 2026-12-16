@@ -49,9 +49,14 @@
       "preview": "assets/video/projects/so-la-lune-preview.mp4",
       "videos": [
         {
-          "title": "",
+          "title": "Aftermovie",
           "src": "assets/video/projects/so-la-lune.mp4",
-          "poster": null
+          "poster": "assets/img/projects/so-la-lune/aftermovie.jpg"
+        },
+        {
+          "title": "Multicam",
+          "src": "assets/video/projects/so-la-lune/multicam.mp4",
+          "poster": "assets/img/projects/so-la-lune/multicam.jpg"
         }
       ],
       "about": "Captation du concert du rappeur So La Lune : un projet de l'association, filmé par BORDZZ.",
