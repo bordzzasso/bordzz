@@ -33,10 +33,36 @@
       {
         "@type": "VideoObject",
         "@id": "https://bordzz.fr/projets/so-la-lune/#video-1",
-        "name": "So La Lune — Concert",
+        "name": "So La Lune — Aftermovie",
         "description": "Captation du concert du rappeur So La Lune : un projet de l'association, filmé par BORDZZ.",
-        "thumbnailUrl": "https://bordzz.fr/assets/img/projects/so-la-lune.jpg",
+        "thumbnailUrl": "https://bordzz.fr/assets/img/projects/so-la-lune/aftermovie.jpg",
         "contentUrl": "https://bordzz.fr/assets/video/projects/so-la-lune.mp4",
+        "uploadDate": "2026-11-24",
+        "inLanguage": "fr",
+        "genre": "Concert",
+        "creator": {
+          "@id": "https://bordzz.fr/#org"
+        },
+        "publisher": {
+          "@type": "Organization",
+          "@id": "https://bordzz.fr/#org",
+          "name": "BORDZZ",
+          "url": "https://bordzz.fr/",
+          "logo": {
+            "@type": "ImageObject",
+            "url": "https://bordzz.fr/assets/logo/bordzz-square.png",
+            "width": 512,
+            "height": 512
+          }
+        }
+      },
+      {
+        "@type": "VideoObject",
+        "@id": "https://bordzz.fr/projets/so-la-lune/#video-2",
+        "name": "So La Lune — Multicam",
+        "description": "Captation du concert du rappeur So La Lune : un projet de l'association, filmé par BORDZZ.",
+        "thumbnailUrl": "https://bordzz.fr/assets/img/projects/so-la-lune/multicam.jpg",
+        "contentUrl": "https://bordzz.fr/assets/video/projects/so-la-lune/multicam.mp4",
         "uploadDate": "2026-11-24",
         "inLanguage": "fr",
         "genre": "Concert",
@@ -176,7 +202,7 @@
 
         <div class="hero__bottom">
           <div class="hero__intro">
-            <p class="pj-hero__meta"><span>(003)</span><span>Concert</span><span>2026</span><span>1 vidéo</span></p>
+            <p class="pj-hero__meta"><span>(003)</span><span>Concert</span><span>2026</span><span>2 vidéos</span></p>
             <h1 class="pj-hero__title display" id="pj-title" data-reveal data-split>So La Lune</h1>
             <p class="pj-hero__kind display">Concert</p>
             <p class="hero__lede">Captation du concert du rappeur So La Lune : un projet de l'association, filmé par BORDZZ.</p>
@@ -184,7 +210,7 @@
           <div class="hero__actions">
             <a class="btn" href="/assets/video/projects/so-la-lune.mp4" data-play="0" data-cursor="Lecture" data-magnetic>
               <span class="btn__dot" aria-hidden="true"></span>
-              <span class="btn__label">Regarder le film</span>
+              <span class="btn__label">Regarder les vidéos</span>
               <span class="btn__arrow" aria-hidden="true">▶</span>
             </a>
             <button class="hero__toggle" type="button" data-video-toggle>
@@ -198,10 +224,8 @@
     <div class="strip" aria-hidden="true">
       <div class="strip__track" data-marquee="-1">
         <div class="strip__group">
-          <span class="strip__item">So La Lune</span><svg class="strip__z"><use href="#bz-z"/></svg>
-          <span class="strip__item">Concert</span><svg class="strip__z"><use href="#bz-z"/></svg>
-          <span class="strip__item">2026</span><svg class="strip__z"><use href="#bz-z"/></svg>
-          <span class="strip__item">BORDZZ</span><svg class="strip__z"><use href="#bz-z"/></svg>
+          <span class="strip__item">Aftermovie</span><svg class="strip__z"><use href="#bz-z"/></svg>
+          <span class="strip__item">Multicam</span><svg class="strip__z"><use href="#bz-z"/></svg>
         </div>
       </div>
     </div>
@@ -211,15 +235,23 @@
     <section class="sec pj-videos stack" data-tone="dark" aria-labelledby="videos-title">
       <header class="sec__head" data-reveal>
         <span class="sec__num">(01)</span>
-        <h2 class="sec__title" id="videos-title" data-scramble data-scramble-in>Vidéo · le film</h2>
+        <h2 class="sec__title" id="videos-title" data-scramble data-scramble-in>Vidéos · 2 films</h2>
         <span class="sec__rule"></span>
       </header>
-      <ol class="pj-shots pj-shots--one">
+      <ol class="pj-shots">
         <li data-reveal style="--d:0.00s">
           <a class="pj-shot" href="/assets/video/projects/so-la-lune.mp4" data-play="0" data-cursor="Lecture">
-            <span class="pj-shot__media"><video src="/assets/video/projects/so-la-lune.mp4" poster="/assets/img/projects/so-la-lune.jpg" preload="none" playsinline muted title="So La Lune — Concert"></video><span class="pj-shot__play" aria-hidden="true">▶</span></span>
+            <span class="pj-shot__media"><video src="/assets/video/projects/so-la-lune.mp4" poster="/assets/img/projects/so-la-lune/aftermovie.jpg" preload="none" playsinline muted title="So La Lune — Aftermovie"></video><span class="pj-shot__play" aria-hidden="true">▶</span></span>
             <span class="pj-shot__n">01</span>
-            <span class="pj-shot__title">Concert</span>
+            <span class="pj-shot__title">Aftermovie</span>
+            <span class="pj-shot__meta">Concert · 2026</span>
+          </a>
+        </li>
+        <li data-reveal style="--d:0.06s">
+          <a class="pj-shot" href="/assets/video/projects/so-la-lune/multicam.mp4" data-play="1" data-cursor="Lecture">
+            <span class="pj-shot__media"><img src="/assets/img/projects/so-la-lune/multicam.jpg" alt="" loading="eager" decoding="async"><span class="pj-shot__play" aria-hidden="true">▶</span></span>
+            <span class="pj-shot__n">02</span>
+            <span class="pj-shot__title">Multicam</span>
             <span class="pj-shot__meta">Concert · 2026</span>
           </a>
         </li>
@@ -242,7 +274,7 @@
             <div class="fact"><dt>Projet</dt><dd>So La Lune // Concert</dd></div>
             <div class="fact"><dt>Type</dt><dd>Concert</dd></div>
             <div class="fact"><dt>Année</dt><dd>2026</dd></div>
-            <div class="fact"><dt>Vidéos</dt><dd>1 vidéo</dd></div>
+            <div class="fact"><dt>Vidéos</dt><dd>2 vidéos : Aftermovie, Multicam</dd></div>
             <div class="fact"><dt>Réalisation</dt><dd><a href="/">BORDZZ</a>, association loi 1901 de production vidéo</dd></div>
           </dl>
         </div>
@@ -310,6 +342,10 @@
             <span class="project__cat">Concert</span>
             <span class="project__year">2026</span>
           </a>
+          <ol class="project__reel" hidden>
+            <li><a href="/assets/video/projects/so-la-lune.mp4" data-poster="/assets/img/projects/so-la-lune/aftermovie.jpg">Aftermovie</a></li>
+            <li><a href="/assets/video/projects/so-la-lune/multicam.mp4" data-poster="/assets/img/projects/so-la-lune/multicam.jpg">Multicam</a></li>
+          </ol>
           <p class="project__about" hidden>Captation du concert du rappeur So La Lune : un projet de l'association, filmé par BORDZZ.</p>
         </li>
         <li class="project" data-category="concert" data-reveal>
